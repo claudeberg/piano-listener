@@ -21,10 +21,10 @@ Read README.md first. The sections an app integrator needs are under "Realtime m
 - **Changes to the NMF or wait-mode logic:** run `npm run bench` (after `npm run fixtures`) and compare with the table in `bench/README.md`.
 - **Never weaken a test to make it pass.** The realtime tests compare against a reference implementation hop by hop.
 
-## Other repos depend on this one
-claudeberg/piano-trainer copies `src/realtime.ts`, `src/fft.ts` and `src/resample.ts` unchanged, and downloads `models/amt-step.onnx` and `models/amt-mel-basis.f32` from this repo's Pages site. When you change any of these, tell that repo's agent or owner what changed and why.
-
-Claude sessions don't all have the same tools. Some cannot message other sessions. If that is the case, open an issue on the other repo (`gh api repos/<owner>/<repo>/issues`; GraphQL is blocked in cloud sessions) and give the user a short message to paste.
+## Other repos and their agents
+- **Fix this repo's bugs in this repo.** Never post issues, pull requests or comments on another repo, and never ask another repo or its agent to do work, unless the user explicitly asks for that.
+- **Other repos are theirs to fix.** If a problem is in another repo's code or settings, tell the user here in the conversation, and let them decide what to do.
+- **claudeberg/piano-trainer copies parts of this repo:** `src/realtime.ts`, `src/fft.ts` and `src/resample.ts`, plus the model files served from Pages. Keep those backwards compatible, and mention in the commit message when they change.
 
 ## Gotchas found the hard way
 - **onnxruntime-web threads re-run the worker's script** (`em-pthread`). Guard `self.onmessage` with `isOrtThread()`.
