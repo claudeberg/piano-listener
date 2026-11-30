@@ -2,3 +2,4 @@ node_modules/
 dist/
 site-dist/
 __pycache__/
+bench/fixtures/

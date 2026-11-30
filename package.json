@@ -24,11 +24,13 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p site/tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p site/tsconfig.json && tsc -p bench/tsconfig.json",
     "test": "node --import tsx --test test/*.test.ts",
     "site": "vite --config site/vite.config.ts",
     "site:build": "vite build --config site/vite.config.ts",
-    "site:preview": "vite preview --config site/vite.config.ts"
+    "site:preview": "vite preview --config site/vite.config.ts",
+    "fixtures": "node bench/fetch-fixtures.mjs",
+    "bench": "tsx bench/waitmode.mts"
   },
   "license": "MIT",
   "dependencies": {
