@@ -26,7 +26,7 @@ Neither model has a polyphony limit: both decode each of the 88 keys independent
 3. runs one step of the 2-layer LSTM, fed with the previous key states;
 4. picks 5 states per key, with onset and re-onset probabilities ×2 before the argmax (their decision rule).
 
-Their silence gate is kept: the model pauses after 3.2 s with peak-to-peak below 0.05, and the gate is configurable.
+Their silence gate is kept (configurable). What it measures matters when tuning it: see below.
 
 ```ts
 import { RealtimeTranscriber, fetchRealtimeAssets } from "piano-listener";
@@ -37,7 +37,52 @@ const events = await stream.push(block);                     // [{type:"on"|"off
 
 Event `time` is latency-compensated: it is when the key was played on the stream's timeline, reported about 160–200 ms later.
 
+### Using it in an app: what the events mean
+
+- **`push()` is ordered and chunk-agnostic.** Any block size works; calls are queued, and each promise resolves with the events of every complete 512-sample hop (at 16 kHz) so far. Splitting the same audio differently gives identical events (tested).
+- **Ons and offs have the same delay.** Both are dated `time` = when it happened on the stream timeline. Both are *reported* about 160 ms + up to 32 ms + compute later. No event is ever revised after it is sent. An app that applies events on arrival (ignoring `time`) gets correct note lengths, shifted by about 0.2 s.
+- **A note ends only when the model or the gate ends it.** The model emits "off" when a key leaves onset/re-onset/sustain. It can keep a key in sustain through a slow fade into silence. This is seen as notes held for seconds after release, from a tablet's speaker and in a room (not reproduced offline: the test clips end abruptly). The only other release is the silence gate, below. There is no level-based release (yet).
+- **Wait-mode (onset-only) consumers can ignore offs.** Sustained notes do not block anything there.
+
+### The silence gate: what it measures
+
+- **Signal:** the input after resampling to 16 kHz and clamping to [−1, 1]. It is the same signal the model sees, so it includes any gain the app applies first.
+- **Measure:** peak-to-peak (max − min) over the newest 5120 samples (320 ms). This is not RMS, and it is not dBFS.
+- **Closes:** after more than `gatePatience` hops (default 100 = 3.2 s) below `gateThreshold` (default 0.05), so roughly 3.5 s after the sound drops below it. On closing, it emits "off" for every sounding key at that hop and stops running the model until the level rises again.
+- **Lowering `gateThreshold` effectively disables this release in a real room.** White noise at −60 dBFS RMS (0.001) has a peak-to-peak of about 0.006–0.008 over 5120 samples. A threshold of 0.005 is therefore never reached by a quiet room's mic noise. That holds even while an RMS level meter that bottoms out at −60 dBFS shows 0. If quiet playing needs a low gate, the app also needs another way to end held notes.
+- `stream.gated` says whether the gate is closed now. Show it, or log it next to the level, when diagnosing held notes.
+
+### Running it in the browser
+
+- **Run it in a Web Worker,** and feed it from an AudioWorklet over a MessagePort; `site/src/capture-worklet.ts` and `site/src/live-worker.ts` do this.
+- **`numThreads: 1` is right here.** One step is a few small matrix products, and WASM threads only add synchronisation.
+- **Bundling onnxruntime-web into a worker:** its threads start as `em-pthread` workers of the *same* script. Guard the worker's `self.onmessage` with `isOrtThread()` (`site/src/worker-guard.ts`), or multi-threaded inference hangs.
+- **Model files:** `amt-step.onnx` (53.7 MB) and `amt-mel-basis.f32` are loaded by `fetchRealtimeAssets(base)`, with optional `onProgress(loaded, total)`. `total` is undefined when the server compresses the response.
+- **Copies elsewhere:** claudeberg/piano-trainer vendors `src/realtime.ts`, `src/fft.ts` and `src/resample.ts` unchanged (see its `src/audio/neural/SOURCE.md`), and loads the model files from this repo's Pages site. After changing those files here, tell that repo: its copy does not update itself.
+
 Verification: `test/realtime.test.ts` checks per-hop states against `tools/online_amt_ref.py`, and all 933 hops × 88 keys of the chord fixture are identical. It also checks that arbitrary input chunking gives identical events. `tools/online_amt_ref.py` is a line-by-line re-implementation of the authors' streaming code, not their code itself: it loads only the weights, through PyTorch's safe loader. The checkpoint differs from the paper's best configuration (LSTM 512 instead of 768), so the paper's 0.9467 MAESTRO onset F1 does not transfer directly. The F1 figures above are my own measurements.
+
+## Wait mode and the NMF detectors (`src/wait`, `src/nmf`)
+
+These are the piano learner's practice logic and its NMF note detector (from claudeberg/piano-trainer), with the improvements measured in `bench/README.md`. They are source modules: **not in the package's `exports`**. Import them by path, or copy them.
+
+- **`src/wait/practice.ts` (`PracticeSession`):** steps of a score. `play(midi)` returns `partial | step | done | repeat | wrong | missed | ignored`; `remaining` is the keys the current step still needs.
+- **`src/wait/waitDriver.ts` (`WaitDriver`):** turns detected onsets into `play()` calls. `candidates()` is the keys worth listening for (recent and next steps, plus likely mistakes). Pass the NMF detector's `learn` so templates adapt to the instrument.
+- **`src/wait/detectors.ts` (`createWaitDetector(kind, sampleRate, deps)`):** one interface for the three detectors:
+  - `"nmf"`: improved;
+  - `"nmf-original"`: the learner's method unchanged;
+  - `"amt"`: the realtime model's onsets. Pass `deps.realtime`, a `RealtimeTranscriber`.
+- **`driverOptions(kind)`:** gives the matching `WaitDriver` options.
+
+```ts
+const session = new PracticeSession(buildSteps(song.events, new Set(["R"])), { ignoreOctave: false });
+const det = createWaitDetector("nmf", sampleRate);
+const driver = new WaitDriver(session, det.learn, driverOptions("nmf"));
+// per audio block (mono, at sampleRate):
+const moves = driver.feed(await det.push(block, () => driver.candidates()), det.time);
+```
+
+`site/src/practice-worker.ts` is the complete browser version. `npm run bench` runs the 24 wait-mode scenarios (`npm run fixtures` first). Known weak spot: both hands through a small speaker; the NMF bass templates don't match a speaker's missing low end.
 
 ## Offline model (Transkun 2.0)
 
@@ -94,7 +139,7 @@ const result = await tr.transcribe({
 });
 ```
 
-Run it in a Web Worker; see `demo/` (`npm run demo`). Serve the files in `models/` (56 MB total) yourself. WASM threads need the page to be cross-origin isolated (`COOP: same-origin`, `COEP: require-corp`); the demo's Vite config sets both.
+Run it in a Web Worker; see `site/src/offline-worker.ts` (`npm run site`). Serve the files in `models/` (56 MB total) yourself. WASM threads need the page to be cross-origin isolated (`COOP: same-origin`, `COEP: require-corp`); the demo's Vite config sets both.
 
 #### Output
 
