@@ -1,5 +1,6 @@
 /// <reference lib="webworker" />
 import { RealtimeTranscriber, fetchRealtimeAssets, type RealtimeStream, type NoteEvent } from "../../src/index.js";
+import { isOrtThread } from "./worker-guard.js";
 import type { FromLive, ToLive } from "./protocol.js";
 
 const post = (m: FromLive) => self.postMessage(m);
@@ -22,7 +23,7 @@ function load(modelBase: string) {
   return transcriber;
 }
 
-self.onmessage = async (ev: MessageEvent<ToLive>) => {
+if (!isOrtThread()) self.onmessage = async (ev: MessageEvent<ToLive>) => {
   const m = ev.data;
   try {
     if (m.type === "load") {

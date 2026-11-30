@@ -1,5 +1,6 @@
 /// <reference lib="webworker" />
 import { PianoTranscriber, fetchAssets, toMidi } from "../../src/index.js";
+import { isOrtThread } from "./worker-guard.js";
 import type { FromOffline, ToOffline } from "./protocol.js";
 
 const post = (m: FromOffline, transfer: Transferable[] = []) => self.postMessage(m, transfer);
@@ -18,7 +19,7 @@ function load(modelBase: string) {
   return transcriber;
 }
 
-self.onmessage = async (ev: MessageEvent<ToOffline>) => {
+if (!isOrtThread()) self.onmessage = async (ev: MessageEvent<ToOffline>) => {
   const m = ev.data;
   try {
     if (m.type === "load") {
