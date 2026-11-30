@@ -7,13 +7,13 @@ Polyphonic piano transcription in TypeScript for the browser and Node, on **onnx
 | Model | Kwon, Jeong & Nam, autoregressive multi-state note model (ISMIR 2020); weights from [jdasam/online_amt](https://github.com/jdasam/online_amt) (MIT) | Transkun 2.0, Yan & Duan (ISMIR 2024, MIT) |
 | Latency | 160 ms model delay + ≤ 32 ms hop + compute (~6–8 ms per hop measured on a 2-core VM) | offline: 16 s windows in 8 s steps |
 | Output | per-key state every 32 ms → note on/off events | notes with velocity, sustain/soft pedal |
-| Onset F1, synthetic Bach (176 notes) | 0.991 | — |
-| Onset F1, dense 6–10-note chords (213 notes) | 0.802 | 0.916 |
+| Onset F1, synthetic Bach (176 notes) | 0.991 (same in Chrome on the live site) | 1.000 (Chrome, live site) |
+| Onset F1, dense 6–10-note chords (213 notes) | 0.77–0.80, depending on the resampling filter in front of the model (0.764 measured in Chrome) | 0.916 |
 | Onset F1, real Liszt recording, vs Transkun's output | 0.912 | (reference) |
 
 Neither model has a polyphony limit: both decode each of the 88 keys independently.
 
-**Demo site:** `site/`, deployed to GitHub Pages by `.github/workflows/deploy.yml`. It offers live listening (microphone, or example clips played through the speakers, scored against their notes) and accurate offline transcription of files with MIDI download.
+**Demo site:** https://claudeberg.github.io/piano-listener/ (`site/`, deployed by `.github/workflows/deploy.yml`). It offers live listening (microphone, or example clips played through the speakers, scored against their notes) and accurate offline transcription of files with MIDI download.
 
 **Binary files are stored in Git LFS** (`.gitattributes`); run `git lfs install` before cloning.
 
