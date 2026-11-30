@@ -11,8 +11,8 @@ export type { RealtimeAssets, RealtimeOptions, NoteEvent } from "./realtime.js";
 
 export interface FetchAssetsOptions {
   /**
-   * Download progress over all model files. `total` is undefined until every response has
-   * reported a Content-Length (servers that compress on the fly may not send one).
+   * Download progress over all model files, in decompressed bytes. `total` is undefined when a
+   * response has no Content-Length or is content-encoded (its Content-Length is the compressed size).
    */
   onProgress?: (loaded: number, total: number | undefined) => void;
   signal?: AbortSignal;
@@ -28,7 +28,11 @@ async function fetchFiles(base: string, names: string[], opts: FetchAssetsOption
       return r;
     }),
   );
-  const lengths = responses.map((r) => Number(r.headers.get("Content-Length") ?? NaN));
+  // Content-Length is the size on the wire; with Content-Encoding (e.g. gzip from GitHub Pages)
+  // the body is counted after decompression, so the total is unknown in that case.
+  const lengths = responses.map((r) =>
+    (r.headers.get("Content-Encoding") ?? "identity") === "identity" ? Number(r.headers.get("Content-Length") ?? NaN) : NaN,
+  );
   const total = lengths.every((n) => Number.isFinite(n) && n > 0) ? lengths.reduce((a, b) => a + b, 0) : undefined;
   const loadedPer = new Array<number>(names.length).fill(0);
   const report = () => opts.onProgress?.(loadedPer.reduce((a, b) => a + b, 0), total);

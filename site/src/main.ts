@@ -9,6 +9,16 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 const modelBase = new URL("./models/", document.baseURI).href;
 const mb = (n: number) => `${(n / 1e6).toFixed(1)} MB`;
 
+/** Model download progress; an unknown total (compressed response) shows an indeterminate bar. */
+function showLoading(bar: HTMLProgressElement, status: HTMLElement, what: string, loaded: number, total: number | undefined) {
+  bar.hidden = false;
+  if (total) {
+    bar.max = total;
+    bar.value = loaded;
+  } else bar.removeAttribute("value");
+  status.textContent = `Loading the ${what} model… ${mb(loaded)}${total ? ` of ${mb(total)}` : ""}`;
+}
+
 /* ---------------- live ---------------- */
 
 const listenBtn = $<HTMLButtonElement>("listen");
@@ -29,10 +39,7 @@ let lastUpdate: { gated: boolean; backlog: number; stepMs: number; stepMaxMs: nu
 
 const live = new LiveSession(modelBase, {
   onLoading(loaded, total) {
-    liveProgress.hidden = false;
-    if (total) liveProgress.max = total;
-    liveProgress.value = loaded;
-    liveStatus.textContent = `Loading the realtime model… ${mb(loaded)}${total ? ` of ${mb(total)}` : ""}`;
+    showLoading(liveProgress, liveStatus, "realtime", loaded, total);
   },
   onUpdate(u) {
     lastUpdate = u;
@@ -70,10 +77,10 @@ async function start(kind: "mic" | "bach" | "chords") {
       setBusy(true);
       liveStatus.textContent = "Loading example…";
       const [audio, gt] = await Promise.all([
-        fetch(`./examples/${kind}.m4a`).then((r) => r.arrayBuffer()),
+        fetch(`./examples/${kind}.flac`).then((r) => r.arrayBuffer()),
         fetch(`./examples/${kind}.gt.json`).then((r) => r.json() as Promise<RollNote[]>),
       ]);
-      const buffer = await new OfflineAudioContext(1, 1, 44100).decodeAudioData(audio);
+      const buffer = await live.decode(audio);
       const offset = await live.startClip(buffer, () => {
         // let the last hops through: 160 ms model delay + one 32 ms hop + compute backlog
         setTimeout(() => {
@@ -159,10 +166,7 @@ function offlineWorker(): Worker {
   offline.onmessage = (e: MessageEvent<FromOffline>) => {
     const m = e.data;
     if (m.type === "loading") {
-      fileProgress.hidden = false;
-      if (m.total) fileProgress.max = m.total;
-      fileProgress.value = m.loaded;
-      fileStatus.textContent = `Loading the offline model… ${mb(m.loaded)}${m.total ? ` of ${mb(m.total)}` : ""}`;
+      showLoading(fileProgress, fileStatus, "offline", m.loaded, m.total);
     } else if (m.type === "progress") {
       fileProgress.hidden = false;
       fileProgress.max = m.total;

@@ -61,6 +61,15 @@ export class LiveSession {
     return this.ctx ? this.ctx.currentTime - this.streamStartCtx : 0;
   }
 
+  /**
+   * Decode audio at the live context's sample rate. Playing a buffer at another rate makes the
+   * browser resample it in the source node (linear interpolation in Chromium); decodeAudioData
+   * resamples once, with its own (better) resampler.
+   */
+  async decode(data: ArrayBuffer): Promise<AudioBuffer> {
+    return (await this.context()).decodeAudioData(data);
+  }
+
   /** Must be called from a user gesture (iOS requires it to start audio). */
   async startMicrophone(): Promise<void> {
     const ctx = await this.context();

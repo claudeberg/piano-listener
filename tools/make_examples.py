@@ -1,7 +1,11 @@
 """Example clips for the demo site, with ground truth.
 Bach, Prelude in C major BWV 846, bars 1-11 (public-domain composition), 66 BPM quarter.
 Each bar: bass note held 8 sixteenths, 2nd note held 7 sixteenths from sixteenth 2,
-then n3 n4 n5 n3 n4 n5 as sixteenths; the half-bar pattern repeats twice."""
+then n3 n4 n5 n3 n4 n5 as sixteenths; the half-bar pattern repeats twice.
+Render (FluidR3 GM piano) and encode lossless mono for the site:
+  fluidsynth -ni -g 0.6 -r 44100 -F bach.wav FluidR3_GM.sf2 site/public/examples/bach.mid
+  ffmpeg -i bach.wav -ac 1 -c:a flac -compression_level 8 site/public/examples/bach.flac
+The chord example is test/fixtures/stress.wav encoded the same way (tools/make_stress.py)."""
 import pretty_midi, json, random, sys
 random.seed(11)
 bars = [
