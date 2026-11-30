@@ -1,10 +1,13 @@
 import type { TranscriberAssets } from "./transcriber.js";
+import type { RealtimeAssets } from "./realtime.js";
 
 export { PianoTranscriber } from "./transcriber.js";
 export type { TranscriberAssets, TranscriberOptions, TranscribeOptions } from "./transcriber.js";
 export type { Note, PedalEvent, Transcription, AudioInput, TranskunParams } from "./types.js";
 export { toMidi } from "./midi.js";
-export { resample } from "./resample.js";
+export { resample, StreamResampler } from "./resample.js";
+export { RealtimeTranscriber, RealtimeStream, KeyState, AMT_SAMPLE_RATE, AMT_HOP, AMT_DELAY_HOPS } from "./realtime.js";
+export type { RealtimeAssets, RealtimeOptions, NoteEvent } from "./realtime.js";
 
 export interface FetchAssetsOptions {
   /**
@@ -15,17 +18,13 @@ export interface FetchAssetsOptions {
   signal?: AbortSignal;
 }
 
-/**
- * Fetch the model assets (browser). `baseUrl` must point at a directory containing
- * transkun-backbone.onnx, transkun-scorer.onnx, transkun-heads.onnx, windows.f32 and params.json.
- */
-export async function fetchAssets(baseUrl: string, opts: FetchAssetsOptions = {}): Promise<TranscriberAssets> {
-  const base = baseUrl.endsWith("/") ? baseUrl : baseUrl + "/";
-  const names = ["transkun-backbone.onnx", "transkun-scorer.onnx", "transkun-heads.onnx", "windows.f32", "params.json"];
+/** Download files from `base` with combined progress; resolves with their bytes in order. */
+async function fetchFiles(base: string, names: string[], opts: FetchAssetsOptions): Promise<Uint8Array<ArrayBuffer>[]> {
+  const dir = base.endsWith("/") ? base : base + "/";
   const responses = await Promise.all(
     names.map(async (name) => {
-      const r = await fetch(base + name, { signal: opts.signal });
-      if (!r.ok) throw new Error(`fetch ${base + name}: HTTP ${r.status}`);
+      const r = await fetch(dir + name, { signal: opts.signal });
+      if (!r.ok) throw new Error(`fetch ${dir + name}: HTTP ${r.status}`);
       return r;
     }),
   );
@@ -33,7 +32,6 @@ export async function fetchAssets(baseUrl: string, opts: FetchAssetsOptions = {}
   const total = lengths.every((n) => Number.isFinite(n) && n > 0) ? lengths.reduce((a, b) => a + b, 0) : undefined;
   const loadedPer = new Array<number>(names.length).fill(0);
   const report = () => opts.onProgress?.(loadedPer.reduce((a, b) => a + b, 0), total);
-
   const read = async (r: Response, i: number): Promise<Uint8Array<ArrayBuffer>> => {
     if (!r.body) {
       const b = new Uint8Array(await r.arrayBuffer());
@@ -58,13 +56,27 @@ export async function fetchAssets(baseUrl: string, opts: FetchAssetsOptions = {}
     }
     return out;
   };
-  const [backbone, scorer, heads, windows, params] = await Promise.all(responses.map(read));
-  return {
-    backbone,
-    scorer,
-    heads,
-    // little-endian f32; every browser target is little-endian
-    windows: new Float32Array(windows.buffer, windows.byteOffset, windows.byteLength / 4),
-    params: JSON.parse(new TextDecoder().decode(params)),
-  };
+  return Promise.all(responses.map(read));
+}
+
+/** little-endian f32; every browser target is little-endian */
+const f32 = (b: Uint8Array<ArrayBuffer>) => new Float32Array(b.buffer, b.byteOffset, b.byteLength / 4);
+
+/**
+ * Fetch the offline (Transkun) model (browser). `baseUrl` must point at a directory containing
+ * transkun-backbone.onnx, transkun-scorer.onnx, transkun-heads.onnx, windows.f32 and params.json.
+ */
+export async function fetchAssets(baseUrl: string, opts: FetchAssetsOptions = {}): Promise<TranscriberAssets> {
+  const [backbone, scorer, heads, windows, params] = await fetchFiles(
+    baseUrl,
+    ["transkun-backbone.onnx", "transkun-scorer.onnx", "transkun-heads.onnx", "windows.f32", "params.json"],
+    opts,
+  );
+  return { backbone, scorer, heads, windows: f32(windows), params: JSON.parse(new TextDecoder().decode(params)) };
+}
+
+/** Fetch the realtime model (browser): amt-step.onnx and amt-mel-basis.f32 under `baseUrl`. */
+export async function fetchRealtimeAssets(baseUrl: string, opts: FetchAssetsOptions = {}): Promise<RealtimeAssets> {
+  const [step, melBasis] = await fetchFiles(baseUrl, ["amt-step.onnx", "amt-mel-basis.f32"], opts);
+  return { step, melBasis: f32(melBasis) };
 }

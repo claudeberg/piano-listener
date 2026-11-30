@@ -1,3 +1,4 @@
+# Binary files are stored with Git LFS.
 *.onnx filter=lfs diff=lfs merge=lfs -text
 *.f32 filter=lfs diff=lfs merge=lfs -text
 *.i8 filter=lfs diff=lfs merge=lfs -text

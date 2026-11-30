@@ -3,9 +3,18 @@ import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import type { TranscriberAssets } from "./transcriber.js";
 import type { AudioInput } from "./types.js";
+import type { RealtimeAssets } from "./realtime.js";
 
 /** Default model directory shipped with the package (../models relative to dist/ or src/). */
 export const DEFAULT_MODEL_DIR = fileURLToPath(new URL("../models/", import.meta.url));
+
+/** Little-endian float32 file contents, independent of host byte order. */
+function f32le(b: Uint8Array): Float32Array {
+  const out = new Float32Array(b.byteLength / 4);
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  for (let i = 0; i < out.length; i++) out[i] = dv.getFloat32(i * 4, true);
+  return out;
+}
 
 export async function loadAssets(dir: string = DEFAULT_MODEL_DIR): Promise<TranscriberAssets> {
   const [backbone, scorer, heads, win, params] = await Promise.all([
@@ -15,10 +24,12 @@ export async function loadAssets(dir: string = DEFAULT_MODEL_DIR): Promise<Trans
     readFile(join(dir, "windows.f32")),
     readFile(join(dir, "params.json"), "utf8"),
   ]);
-  const windows = new Float32Array(win.byteLength / 4);
-  const dv = new DataView(win.buffer, win.byteOffset, win.byteLength);
-  for (let i = 0; i < windows.length; i++) windows[i] = dv.getFloat32(i * 4, true);
-  return { backbone: new Uint8Array(backbone), scorer: new Uint8Array(scorer), heads: new Uint8Array(heads), windows, params: JSON.parse(params) };
+  return { backbone: new Uint8Array(backbone), scorer: new Uint8Array(scorer), heads: new Uint8Array(heads), windows: f32le(win), params: JSON.parse(params) };
+}
+
+export async function loadRealtimeAssets(dir: string = DEFAULT_MODEL_DIR): Promise<RealtimeAssets> {
+  const [step, mb] = await Promise.all([readFile(join(dir, "amt-step.onnx")), readFile(join(dir, "amt-mel-basis.f32"))]);
+  return { step: new Uint8Array(step), melBasis: f32le(mb) };
 }
 
 /**

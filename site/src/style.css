@@ -1,0 +1,124 @@
+:root {
+  font-family: system-ui, -apple-system, sans-serif;
+  color: #1b1b1b;
+  background: #fbfbfa;
+}
+body {
+  margin: 0 auto;
+  padding: 1.5rem;
+  max-width: 1200px;
+}
+h1 {
+  margin: 0 0 0.25rem;
+}
+h2 {
+  margin: 2rem 0 0.25rem;
+}
+.lede,
+.hint {
+  color: #555;
+  margin: 0.25rem 0 0.75rem;
+}
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+button,
+.button {
+  font: inherit;
+  padding: 0.5rem 0.9rem;
+  border: 1px solid #bbb;
+  border-radius: 6px;
+  background: #fff;
+  color: inherit;
+  text-decoration: none;
+  cursor: pointer;
+  min-height: 44px; /* touch target */
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+}
+button.primary {
+  background: #c62828;
+  border-color: #c62828;
+  color: #fff;
+}
+button.primary.active {
+  background: #fff;
+  color: #c62828;
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.sep {
+  color: #666;
+}
+.meter {
+  height: 6px;
+  background: #e6e6e6;
+  border-radius: 3px;
+  margin: 0.75rem 0 0.25rem;
+  overflow: hidden;
+}
+.meter > div {
+  height: 100%;
+  width: 0;
+  background: #2e7d32;
+  transition: width 60ms linear;
+}
+.status {
+  min-height: 1.4em;
+  margin: 0.25rem 0;
+}
+progress {
+  width: 100%;
+}
+.roll {
+  display: block;
+  width: 100%;
+  height: 352px;
+  background: #fff;
+  border: 1px solid #ccc;
+}
+.keyboard {
+  display: block;
+  width: 100%;
+  height: 70px;
+  margin-top: 2px;
+}
+.scroll {
+  overflow-x: auto;
+}
+.stats {
+  font-variant-numeric: tabular-nums;
+  color: #333;
+}
+.legend {
+  color: #555;
+  font-size: 0.9em;
+}
+.sw {
+  display: inline-block;
+  width: 0.9em;
+  height: 0.9em;
+  vertical-align: -0.1em;
+  margin: 0 0.2em 0 0.8em;
+}
+.sw.ok {
+  background: rgb(20, 150, 60);
+}
+.sw.bad {
+  background: rgb(210, 40, 40);
+}
+.sw.gt {
+  border: 2px solid rgb(230, 140, 0);
+  box-sizing: border-box;
+}
+footer {
+  margin-top: 3rem;
+  color: #666;
+  font-size: 0.85em;
+}

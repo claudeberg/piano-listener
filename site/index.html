@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Piano Listener — piano audio to notes, in your browser</title>
+    <title>Piano Listener — hear piano notes in real time, in the browser</title>
     <!-- Adds COOP/COEP via a service worker so WASM threads work on GitHub Pages (reloads once on first visit). -->
     <script src="./coi-serviceworker.js"></script>
     <link rel="stylesheet" href="./src/style.css" />
@@ -12,56 +12,58 @@
     <header>
       <h1>Piano Listener</h1>
       <p class="lede">
-        Polyphonic piano transcription that runs entirely in your browser: audio in, notes with timing, velocity and
-        pedal out. Nothing is uploaded. Model: <a href="https://github.com/Yujia-Yan/Transkun">Transkun 2.0</a> on
-        onnxruntime-web (WebAssembly).
+        Polyphonic piano transcription running entirely in your browser (WebAssembly). Nothing is uploaded.
       </p>
     </header>
 
     <main>
-      <section class="inputs" aria-label="Audio input">
-        <label class="button">
-          Open audio file
-          <input id="file" type="file" accept="audio/*,video/*" hidden />
-        </label>
-        <button id="record" type="button">Record</button>
-        <span class="sep">or try:</span>
-        <button class="example" type="button" data-example="bach">Bach, Prelude in C (bars 1–11)</button>
-        <button class="example" type="button" data-example="chords">Chord test (6–10-note chords)</button>
-      </section>
-
-      <section class="status" aria-live="polite">
-        <p id="status">Choose a recording, record from the microphone, or try an example.</p>
-        <progress id="progress" hidden></progress>
-      </section>
-
-      <section id="results" hidden>
-        <dl id="stats" class="stats"></dl>
-        <p id="accuracy" class="accuracy" hidden></p>
-        <div class="actions">
-          <button id="play-original" type="button">▶ Original</button>
-          <button id="play-transcription" type="button">▶ Transcription</button>
+      <section aria-labelledby="live-h">
+        <h2 id="live-h">Live</h2>
+        <p class="hint">
+          Play a piano near the microphone. Notes are reported about 0.2 s after you play them. Model: Kwon, Jeong &amp;
+          Nam's autoregressive transcriber (<a href="https://github.com/jdasam/online_amt">online_amt</a>).
+        </p>
+        <div class="controls">
+          <button id="listen" type="button" class="primary">● Listen</button>
+          <span class="sep">or play an example through the speakers and transcribe it live:</span>
+          <button class="example" type="button" data-example="bach">Bach, Prelude in C</button>
+          <button class="example" type="button" data-example="chords">6–10-note chords</button>
           <button id="stop" type="button" disabled>■ Stop</button>
-          <a id="download-midi" class="button" download="transcription.mid">Download MIDI</a>
-          <a id="download-json" class="button" download="transcription.json">Download JSON</a>
         </div>
-        <div class="roll" id="roll-container">
-          <canvas id="keys" width="48" height="528"></canvas>
-          <div class="roll-scroll" id="roll-scroll"><canvas id="roll" height="528"></canvas></div>
+        <div class="meter" title="Input level"><div id="level"></div></div>
+        <p id="live-status" class="status" aria-live="polite"></p>
+        <progress id="live-progress" hidden></progress>
+        <canvas id="live-roll" class="roll"></canvas>
+        <canvas id="keyboard" class="keyboard"></canvas>
+        <p id="live-stats" class="stats"></p>
+        <p id="live-legend" class="legend" hidden>
+          <span class="sw ok"></span> detected, matches the score <span class="sw bad"></span> detected, not in the score
+          <span class="sw gt"></span> in the score (outline). Onsets count as matching within ±50 ms.
+        </p>
+      </section>
+
+      <section aria-labelledby="file-h">
+        <h2 id="file-h">Transcribe a recording</h2>
+        <p class="hint">
+          Offline and more accurate, with velocities and pedal: <a href="https://github.com/Yujia-Yan/Transkun">Transkun 2.0</a>.
+          Takes about 1–3× the recording's length on a laptop.
+        </p>
+        <div class="controls">
+          <label class="button">Open audio file<input id="file" type="file" accept="audio/*,video/*" hidden /></label>
+          <a id="download-midi" class="button" download="transcription.mid" hidden>Download MIDI</a>
+          <a id="download-json" class="button" download="transcription.json" hidden>Download JSON</a>
         </div>
-        <p id="legend" class="legend"></p>
+        <p id="file-status" class="status" aria-live="polite"></p>
+        <progress id="file-progress" hidden></progress>
+        <div class="scroll"><canvas id="file-roll" class="roll"></canvas></div>
       </section>
     </main>
 
     <footer>
       <p>
-        Offline transcription: audio is processed in 16 s windows, taking roughly 1–3× the audio length on a recent
-        laptop (slower on phones and tablets). Peak memory is about 1.5 GB. Notes end at key release; sustain-pedal
-        intervals are shown in grey.
-      </p>
-      <p>
-        Transkun © Yujia Yan, Frank Cwitkowitz, Zhiyao Duan (MIT). onnxruntime-web (MIT). coi-serviceworker (MIT).
-        Examples synthesized with the FluidR3 GM piano.
+        Realtime model: Kwon, Jeong, Nam, “Polyphonic Piano Transcription Using Autoregressive Multi-State Note Model”
+        (ISMIR 2020); weights from jdasam/online_amt (MIT). Offline model: Transkun 2.0, Yan &amp; Duan (MIT).
+        onnxruntime-web (MIT), coi-serviceworker (MIT). Examples synthesized with the FluidR3 GM piano.
       </p>
     </footer>
     <script type="module" src="./src/main.ts"></script>

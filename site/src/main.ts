@@ -1,0 +1,214 @@
+import type { Transcription } from "../../src/index.js";
+import { LiveSession } from "./live.js";
+import { PianoRoll, type RollNote } from "./roll.js";
+import { Keyboard } from "./keyboard.js";
+import { scoreOnsets } from "./evaluate.js";
+import type { FromOffline, ToOffline } from "./protocol.js";
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const modelBase = new URL("./models/", document.baseURI).href;
+const mb = (n: number) => `${(n / 1e6).toFixed(1)} MB`;
+
+/* ---------------- live ---------------- */
+
+const listenBtn = $<HTMLButtonElement>("listen");
+const stopBtn = $<HTMLButtonElement>("stop");
+const exampleBtns = [...document.querySelectorAll<HTMLButtonElement>("button.example")];
+const liveStatus = $<HTMLParagraphElement>("live-status");
+const liveProgress = $<HTMLProgressElement>("live-progress");
+const liveStats = $<HTMLParagraphElement>("live-stats");
+const liveLegend = $<HTMLParagraphElement>("live-legend");
+const level = $<HTMLDivElement>("level");
+const liveRoll = new PianoRoll($<HTMLCanvasElement>("live-roll"));
+const keyboard = new Keyboard($<HTMLCanvasElement>("keyboard"));
+
+const WINDOW_S = 8; // seconds of history shown while live
+let groundTruth: RollNote[] = [];
+let mode: "idle" | "mic" | "clip" = "idle";
+let lastUpdate: { gated: boolean; backlog: number; stepMs: number; stepMaxMs: number; processed: number } | null = null;
+
+const live = new LiveSession(modelBase, {
+  onLoading(loaded, total) {
+    liveProgress.hidden = false;
+    if (total) liveProgress.max = total;
+    liveProgress.value = loaded;
+    liveStatus.textContent = `Loading the realtime model… ${mb(loaded)}${total ? ` of ${mb(total)}` : ""}`;
+  },
+  onUpdate(u) {
+    lastUpdate = u;
+  },
+  onLevel(peak) {
+    level.style.width = `${Math.min(100, Math.sqrt(peak) * 100)}%`; // sqrt: readable at low levels
+  },
+  onError(message) {
+    liveStatus.textContent = `Error: ${message}`;
+    finish();
+  },
+});
+
+function setBusy(busy: boolean) {
+  listenBtn.disabled = busy && mode !== "mic";
+  listenBtn.classList.toggle("active", mode === "mic");
+  listenBtn.textContent = mode === "mic" ? "■ Stop listening" : "● Listen";
+  for (const b of exampleBtns) b.disabled = busy;
+  stopBtn.disabled = !busy;
+}
+
+async function start(kind: "mic" | "bach" | "chords") {
+  liveLegend.hidden = true;
+  groundTruth = [];
+  try {
+    if (kind === "mic") {
+      mode = "mic";
+      setBusy(true);
+      liveStatus.textContent = "Starting microphone…";
+      await live.startMicrophone();
+      liveProgress.hidden = true;
+      liveStatus.textContent = "Listening. Play something.";
+    } else {
+      mode = "clip";
+      setBusy(true);
+      liveStatus.textContent = "Loading example…";
+      const [audio, gt] = await Promise.all([
+        fetch(`./examples/${kind}.m4a`).then((r) => r.arrayBuffer()),
+        fetch(`./examples/${kind}.gt.json`).then((r) => r.json() as Promise<RollNote[]>),
+      ]);
+      const buffer = await new OfflineAudioContext(1, 1, 44100).decodeAudioData(audio);
+      const offset = await live.startClip(buffer, () => {
+        // let the last hops through: 160 ms model delay + one 32 ms hop + compute backlog
+        setTimeout(() => {
+          if (mode === "clip") finish();
+        }, 600);
+      });
+      liveProgress.hidden = true;
+      groundTruth = gt.map((n) => ({ ...n, start: n.start + offset, end: (n.end ?? n.start) + offset }));
+      liveStatus.textContent = "Playing and transcribing…";
+    }
+    requestAnimationFrame(frame);
+  } catch (e) {
+    liveStatus.textContent = `Error: ${e instanceof Error ? e.message : e}`;
+    finish();
+  }
+}
+
+function finish() {
+  const wasClip = mode === "clip";
+  live.stop();
+  mode = "idle";
+  setBusy(false);
+  level.style.width = "0";
+  keyboard.draw(new Set());
+  const end = Math.max(1, ...live.notes.map((n) => n.end ?? n.start), ...groundTruth.map((n) => n.end ?? n.start));
+  if (wasClip && groundTruth.length) {
+    const s = scoreOnsets(live.notes, groundTruth);
+    liveStatus.textContent =
+      `Done. Onsets vs the score (±50 ms): precision ${(s.precision * 100).toFixed(1)} %, ` +
+      `recall ${(s.recall * 100).toFixed(1)} %, F1 ${(s.f1 * 100).toFixed(1)} % ` +
+      `(${s.matched} of ${s.reference} notes found, ${s.estimated - s.matched} extra).`;
+    liveLegend.hidden = false;
+  } else if (live.notes.length) {
+    liveStatus.textContent = `Stopped. ${live.notes.length} notes.`;
+  }
+  sizeLive();
+  liveRoll.draw({ t0: 0, t1: end }, live.notes, groundTruth);
+}
+
+function frame() {
+  if (mode === "idle") return;
+  const now = live.now();
+  sizeLive();
+  liveRoll.draw({ t0: now - WINDOW_S, t1: now + 0.25, now }, live.notes, groundTruth);
+  keyboard.draw(live.held);
+  if (lastUpdate) {
+    const u = lastUpdate;
+    // reported delay = model delay (5 hops = 160 ms) + time to fill a hop (0-32 ms) + compute
+    liveStats.textContent =
+      `Delay ≈ 160 ms model + ≤ 32 ms hop + ${u.stepMs.toFixed(1)} ms compute (max ${u.stepMaxMs.toFixed(1)})` +
+      (u.backlog > 0.1 ? ` · falling behind by ${u.backlog.toFixed(1)} s` : "") +
+      (u.gated ? " · input too quiet: paused (silence gate)" : "") +
+      ` · ${live.notes.length} notes`;
+  }
+  requestAnimationFrame(frame);
+}
+
+function sizeLive() {
+  const w = liveRoll.canvas.parentElement!.clientWidth;
+  liveRoll.fit(w, 352);
+  keyboard.fit(w, 70);
+}
+
+listenBtn.onclick = () => (mode === "mic" ? finish() : start("mic"));
+stopBtn.onclick = () => finish();
+for (const b of exampleBtns) b.onclick = () => start(b.dataset.example as "bach" | "chords");
+sizeLive();
+keyboard.draw(new Set());
+
+/* ---------------- file (offline) ---------------- */
+
+const fileInput = $<HTMLInputElement>("file");
+const fileStatus = $<HTMLParagraphElement>("file-status");
+const fileProgress = $<HTMLProgressElement>("file-progress");
+const dlMidi = $<HTMLAnchorElement>("download-midi");
+const dlJson = $<HTMLAnchorElement>("download-json");
+const fileRoll = new PianoRoll($<HTMLCanvasElement>("file-roll"));
+let offline: Worker | null = null;
+
+function offlineWorker(): Worker {
+  if (offline) return offline;
+  offline = new Worker(new URL("./offline-worker.ts", import.meta.url), { type: "module" });
+  offline.onmessage = (e: MessageEvent<FromOffline>) => {
+    const m = e.data;
+    if (m.type === "loading") {
+      fileProgress.hidden = false;
+      if (m.total) fileProgress.max = m.total;
+      fileProgress.value = m.loaded;
+      fileStatus.textContent = `Loading the offline model… ${mb(m.loaded)}${m.total ? ` of ${mb(m.total)}` : ""}`;
+    } else if (m.type === "progress") {
+      fileProgress.hidden = false;
+      fileProgress.max = m.total;
+      fileProgress.value = m.done;
+      fileStatus.textContent = `Transcribing… ${m.done} of ${m.total} segments`;
+    } else if (m.type === "error") {
+      fileStatus.textContent = `Error: ${m.message}`;
+      fileProgress.hidden = true;
+      fileInput.disabled = false;
+    } else showOffline(m.transcription, m.midi, m.seconds);
+  };
+  return offline;
+}
+
+function showOffline(t: Transcription, midi: Uint8Array<ArrayBuffer>, seconds: number) {
+  fileProgress.hidden = true;
+  fileInput.disabled = false;
+  const dur = Math.max(1, ...t.notes.map((n) => n.end), ...t.pedals.map((p) => p.end));
+  fileStatus.textContent = `${t.notes.length} notes, ${t.pedals.length} pedal events, transcribed in ${seconds.toFixed(1)} s.`;
+  for (const [a, blob] of [
+    [dlMidi, new Blob([midi], { type: "audio/midi" })],
+    [dlJson, new Blob([JSON.stringify(t, null, 1)], { type: "application/json" })],
+  ] as const) {
+    if (a.href) URL.revokeObjectURL(a.href);
+    a.href = URL.createObjectURL(blob);
+    a.hidden = false;
+  }
+  fileRoll.fit(Math.max(fileRoll.canvas.parentElement!.clientWidth, dur * 60), 352); // 60 px/s, scrollable
+  fileRoll.draw({ t0: 0, t1: dur }, t.notes, [], t.pedals.filter((p) => p.controller === 64));
+}
+
+fileInput.onchange = async () => {
+  const file = fileInput.files?.[0];
+  if (!file) return;
+  fileInput.disabled = true;
+  dlMidi.hidden = dlJson.hidden = true;
+  try {
+    fileStatus.textContent = "Decoding audio…";
+    // decoding through a 44.1 kHz context makes the browser resample to the model's rate
+    const buf = await new OfflineAudioContext(1, 1, 44100).decodeAudioData(await file.arrayBuffer());
+    const channels = Array.from({ length: buf.numberOfChannels }, (_, c) => buf.getChannelData(c).slice());
+    const w = offlineWorker();
+    w.postMessage({ type: "load", modelBase } satisfies ToOffline);
+    w.postMessage({ type: "transcribe", channels, sampleRate: buf.sampleRate } satisfies ToOffline, channels.map((c) => c.buffer));
+  } catch (e) {
+    fileStatus.textContent = `Could not decode audio: ${e instanceof Error ? e.message : e}`;
+    fileInput.disabled = false;
+  }
+};

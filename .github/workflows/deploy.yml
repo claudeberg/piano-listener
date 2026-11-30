@@ -1,0 +1,55 @@
+name: Test and deploy to GitHub Pages
+
+# Binaries (models, audio, fixtures) are in Git LFS. Pages cannot serve LFS files from a branch,
+# so the built site is deployed as a Pages artifact (Settings > Pages > Source: GitHub Actions);
+# no build output is committed.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      # LFS objects are cached between runs: the models are ~115 MB and LFS bandwidth is metered.
+      - name: List LFS objects
+        run: git lfs ls-files --long | cut -d' ' -f1 | sort > .lfs-ids
+      - uses: actions/cache@v4
+        with:
+          path: .git/lfs
+          key: lfs-${{ hashFiles('.lfs-ids') }}
+      - run: git lfs pull
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      # unit tests, realtime parity (933 hops vs reference) and the offline end-to-end regression
+      - run: npm test
+      - run: npm run site:build
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site-dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
