@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { nameToMidi } from './app/music/notes.js';
+import { nameToMidi } from '../src/wait/music/notes.js';
 
 export const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), 'fixtures');
 export const haveFixtures = existsSync(join(FIXTURES, 'salamander', 'C4.mp3'));

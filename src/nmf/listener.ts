@@ -17,8 +17,8 @@ export class Listener {
   private readonly spec = new Float32Array(N_BINS);
   readonly detector: NoteDetector;
 
-  constructor(dict: NoteDictionary = new NoteDictionary(), rejectNoise = true) {
-    this.detector = new NoteDetector(dict, rejectNoise);
+  constructor(dict: NoteDictionary = new NoteDictionary(), rejectNoise = true, opts: { bassMask?: boolean } = {}) {
+    this.detector = new NoteDetector(dict, rejectNoise, opts);
   }
 
   /** Seconds of audio received. */

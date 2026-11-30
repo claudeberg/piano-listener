@@ -17,6 +17,18 @@
     </header>
 
     <main>
+      <section aria-labelledby="mic-h" class="mic">
+        <h2 id="mic-h" class="sr-only">Microphone</h2>
+        <div class="input-row">
+          <label for="gain">Mic sensitivity <output id="gain-value" for="gain">+0 dB</output></label>
+          <input id="gain" type="range" min="0" max="40" step="1" value="0" />
+          <div class="meter" title="Input level after sensitivity; the tick is where the realtime model starts listening">
+            <div id="level"></div>
+            <div id="gate-tick"></div>
+          </div>
+        </div>
+      </section>
+
       <section aria-labelledby="live-h">
         <h2 id="live-h">Live</h2>
         <p class="hint">
@@ -30,14 +42,6 @@
           <button class="example" type="button" data-example="chords">6–10-note chords</button>
           <button id="stop" type="button" disabled>■ Stop</button>
         </div>
-        <div class="input-row">
-          <label for="gain">Mic sensitivity <output id="gain-value" for="gain">+0 dB</output></label>
-          <input id="gain" type="range" min="0" max="40" step="1" value="0" />
-          <div class="meter" title="Input level after sensitivity; the tick is where the model starts listening">
-            <div id="level"></div>
-            <div id="gate-tick"></div>
-          </div>
-        </div>
         <p id="live-status" class="status" aria-live="polite"></p>
         <progress id="live-progress" hidden></progress>
         <canvas id="live-roll" class="roll"></canvas>
@@ -47,6 +51,28 @@
           <span class="sw ok"></span> detected, start matches the score <span class="sw bad"></span> detected, not in the score
           <span class="sw gt"></span> in the score (outline). A detected bar longer than its outline is a note held too long.
         </p>
+      </section>
+
+      <section aria-labelledby="practice-h">
+        <h2 id="practice-h">Practice a song</h2>
+        <p class="hint">
+          The piano learner's wait mode: the song waits until the orange keys are played on a real piano (or a
+          tablet's piano app) heard through the microphone. Compare the note detectors on your own setup.
+        </p>
+        <div class="controls">
+          <select id="practice-song" aria-label="Song"></select>
+          <select id="practice-hands" aria-label="Hands">
+            <option value="R">Right hand</option>
+            <option value="L">Left hand</option>
+            <option value="LR">Both hands</option>
+          </select>
+          <select id="practice-detector" aria-label="Note detector"></select>
+          <button id="practice-start" type="button" class="primary">● Start</button>
+        </div>
+        <p id="practice-status" class="status" aria-live="polite"></p>
+        <progress id="practice-progress" hidden></progress>
+        <canvas id="practice-keyboard" class="keyboard"></canvas>
+        <p id="practice-last" class="stats"></p>
       </section>
 
       <section aria-labelledby="file-h">

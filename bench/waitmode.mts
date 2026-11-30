@@ -8,11 +8,11 @@
  *        DEBUG_WRONG=1 logs every false mistake.                (needs `npm run fixtures`)
  */
 import { SAMPLE_RATE } from "../src/nmf/spectrum.js";
-import { WaitDriver } from "./app/waitDriver.js";
-import { PracticeSession } from "./app/practice.js";
-import { buildSteps, parseVoice, type Hand, type NoteEvent } from "./app/music/score.js";
-import { SONGS } from "./app/music/songs.js";
-import { nameToMidi } from "./app/music/notes.js";
+import { WaitDriver } from "../src/wait/waitDriver.js";
+import { PracticeSession } from "../src/wait/practice.js";
+import { buildSteps, parseVoice, type Hand, type NoteEvent } from "../src/wait/music/score.js";
+import { SONGS } from "../src/wait/music/songs.js";
+import { nameToMidi } from "../src/wait/music/notes.js";
 import { haveFixtures, SalamanderPiano, type RealStrike } from "./real.js";
 import * as H from "./listen.room.helpers.js";
 import { detectors, type Detector, type Calibration } from "./detectors.js";
@@ -25,7 +25,7 @@ const EXTRA_TAKES = 4;
 /** Feeds audio (at `rate`) in AudioWorklet-sized chunks through a detector into the wait driver. */
 async function listen(det: Detector, events: NoteEvent[], hands: Set<Hand>, audio: Float32Array, rate = SR, calibration?: Calibration) {
   const session = new PracticeSession(buildSteps(events, hands), { ignoreOctave: false });
-  const driver = new WaitDriver(session);
+  const driver = new WaitDriver(session, undefined, det.driver);
   const d = await det.create(rate, calibration);
   const latencies: number[] = [];
   const CHUNK = 128; // AudioWorklet render quantum

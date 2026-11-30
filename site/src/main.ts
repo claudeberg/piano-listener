@@ -1,5 +1,10 @@
 import { AMT_GATE_THRESHOLD, type Transcription } from "../../src/index.js";
 import { LiveSession } from "./live.js";
+import { AudioCapture } from "./audio-capture.js";
+import { PracticeController } from "./practice.js";
+import { WAIT_DETECTORS, type WaitDetectorKind } from "../../src/wait/detectors.js";
+import { SONGS } from "../../src/wait/music/songs.js";
+import type { Hand } from "../../src/wait/music/score.js";
 import { PianoRoll, type RollNote } from "./roll.js";
 import { Keyboard } from "./keyboard.js";
 import { scoreNotes } from "./evaluate.js";
@@ -18,6 +23,9 @@ function showLoading(bar: HTMLProgressElement, status: HTMLElement, what: string
   } else bar.removeAttribute("value");
   status.textContent = `Loading the ${what} model… ${mb(loaded)}${total ? ` of ${mb(total)}` : ""}`;
 }
+
+/** One audio input for the page: live transcription and practice take turns using it. */
+const capture = new AudioCapture();
 
 /* ---------------- live ---------------- */
 
@@ -46,7 +54,7 @@ let clipUntil = 0;
 function setGain(db: number) {
   gainInput.value = String(db);
   gainValue.textContent = `+${db} dB`;
-  live.setMicGainDb(db);
+  capture.setMicGainDb(db);
 }
 gainInput.oninput = () => {
   setGain(Number(gainInput.value));
@@ -60,18 +68,20 @@ let groundTruth: RollNote[] = [];
 let mode: "idle" | "mic" | "clip" = "idle";
 let lastUpdate: { gated: boolean; backlog: number; stepMs: number; stepMaxMs: number; processed: number } | null = null;
 
-const live = new LiveSession(modelBase, {
+capture.onLevel = (peak) => {
+  level.style.width = `${meterPos(peak)}%`;
+  // input is clipped to [-1, 1] before the detectors; flag it for a second so it is noticeable
+  if (peak >= 0.99) clipUntil = performance.now() + 1000;
+  level.classList.toggle("clip", performance.now() < clipUntil);
+};
+
+const HELD = "#2a7de1";
+const live = new LiveSession(modelBase, capture, {
   onLoading(loaded, total) {
     showLoading(liveProgress, liveStatus, "realtime", loaded, total);
   },
   onUpdate(u) {
     lastUpdate = u;
-  },
-  onLevel(peak) {
-    level.style.width = `${meterPos(peak)}%`;
-    // input is clipped to [-1, 1] before the model; flag it for a second so it is noticeable
-    if (peak >= 0.99) clipUntil = performance.now() + 1000;
-    level.classList.toggle("clip", performance.now() < clipUntil);
   },
   onError(message) {
     liveStatus.textContent = `Error: ${message}`;
@@ -88,6 +98,7 @@ function setBusy(busy: boolean) {
 }
 
 async function start(kind: "mic" | "bach" | "chords") {
+  practice.stop();
   liveLegend.hidden = true;
   groundTruth = [];
   try {
@@ -106,7 +117,7 @@ async function start(kind: "mic" | "bach" | "chords") {
         fetch(`./examples/${kind}.flac`).then((r) => r.arrayBuffer()),
         fetch(`./examples/${kind}.gt.json`).then((r) => r.json() as Promise<RollNote[]>),
       ]);
-      const buffer = await live.decode(audio);
+      const buffer = await capture.decode(audio);
       const offset = await live.startClip(buffer, () => {
         // let the last hops through: 160 ms model delay + one 32 ms hop + compute backlog
         setTimeout(() => {
@@ -129,8 +140,7 @@ function finish() {
   live.stop();
   mode = "idle";
   setBusy(false);
-  level.style.width = "0";
-  keyboard.draw(new Set());
+  keyboard.draw(new Map());
   const end = Math.max(1, ...live.notes.map((n) => n.end ?? n.start), ...groundTruth.map((n) => n.end ?? n.start));
   if (wasClip && groundTruth.length) {
     const s = scoreNotes(live.notes, groundTruth);
@@ -152,7 +162,7 @@ function frame() {
   const now = live.now();
   sizeLive();
   liveRoll.draw({ t0: now - WINDOW_S, t1: now + 0.25, now }, live.notes, groundTruth);
-  keyboard.draw(live.held);
+  keyboard.draw(new Map([...live.held].map((p) => [p, HELD])));
   if (lastUpdate) {
     const u = lastUpdate;
     // reported delay = model delay (5 hops = 160 ms) + time to fill a hop (0-32 ms) + compute
@@ -188,7 +198,45 @@ listenBtn.onclick = () => (mode === "mic" ? finish() : start("mic"));
 stopBtn.onclick = () => finish();
 for (const b of exampleBtns) b.onclick = () => start(b.dataset.example as "bach" | "chords");
 sizeLive();
-keyboard.draw(new Set());
+keyboard.draw(new Map());
+
+/* ---------------- practice ---------------- */
+
+const songSelect = $<HTMLSelectElement>("practice-song");
+const handsSelect = $<HTMLSelectElement>("practice-hands");
+const detectorSelect = $<HTMLSelectElement>("practice-detector");
+const practiceBtn = $<HTMLButtonElement>("practice-start");
+for (const s of SONGS) songSelect.add(new Option(s.title, s.id));
+for (const [kind, label] of Object.entries(WAIT_DETECTORS)) detectorSelect.add(new Option(label, kind));
+const practice = new PracticeController(
+  {
+    status: $("practice-status"),
+    progress: $<HTMLProgressElement>("practice-progress"),
+    last: $("practice-last"),
+    keyboard: $<HTMLCanvasElement>("practice-keyboard"),
+  },
+  capture,
+  modelBase,
+);
+const practiceSettings = [songSelect, handsSelect, detectorSelect];
+function setPracticing(on: boolean) {
+  practiceBtn.textContent = on ? "■ Stop" : "● Start";
+  practiceBtn.classList.toggle("active", on);
+  for (const el of practiceSettings) el.disabled = on;
+}
+practice.onStopped = () => setPracticing(false);
+practiceBtn.onclick = async () => {
+  if (practice.running) return practice.stop();
+  if (mode !== "idle") finish();
+  setPracticing(true);
+  try {
+    await practice.start(songSelect.value, [...handsSelect.value] as Hand[], detectorSelect.value as WaitDetectorKind);
+  } catch (e) {
+    $("practice-status").textContent = `Error: ${e instanceof Error ? e.message : e}`;
+    setPracticing(false);
+  }
+};
+addEventListener("resize", () => practice.fit());
 
 /* ---------------- file (offline) ---------------- */
 

@@ -1,4 +1,4 @@
-import type { NoteOnset } from '../../src/nmf/noteDetector.js';
+import type { NoteOnset } from '../nmf/noteDetector.js';
 import type { PracticeSession, PlayResult } from './practice.js';
 import type { Timing } from './timing.js';
 
@@ -76,11 +76,23 @@ export const WRONG_VS_RIGHT = 0.75;
  */
 export const MIN_WRONG_RISE_DB = 3;
 
+/** The two mistake rules added in piano-listener (both on by default; off = piano-trainer's original). */
+export interface WaitDriverOptions {
+  /** WRONG_VS_RIGHT spill rule */
+  spillRule?: boolean;
+  /** MIN_WRONG_RISE_DB level-rise check */
+  riseCheck?: boolean;
+}
+
 export class WaitDriver {
   /** Keys credited per strike time: one strike credits a key at most once (the octave rule may already have). */
   private credited: { midi: number; t: number }[] = [];
 
-  constructor(public session: PracticeSession, private readonly learn?: Learn) {}
+  constructor(
+    public session: PracticeSession,
+    private readonly learn?: Learn,
+    private readonly opts: WaitDriverOptions = {},
+  ) {}
 
   private recent(): number[] {
     const s = this.session;
@@ -136,12 +148,12 @@ export class WaitDriver {
         continue;
       }
       if (o.gain < WRONG_GAIN || o.fallback) continue; // a fallback onset may credit a note, never count a mistake
-      if ((o.riseDb ?? Infinity) < MIN_WRONG_RISE_DB) continue;
+      if ((this.opts.riseCheck ?? true) && (o.riseDb ?? Infinity) < MIN_WRONG_RISE_DB) continue;
       const right = onsets
         .filter((x) => Math.abs(x.t - o.t) <= SAME_ONSET_S &&
           (s.remaining.includes(x.midi) || this.credited.some((c) => c.midi === x.midi && Math.abs(c.t - x.t) <= SAME_ONSET_S)))
         .reduce((g, x) => Math.max(g, x.gain), 0);
-      if (o.gain < WRONG_VS_RIGHT * right) continue;
+      if ((this.opts.spillRule ?? true) && o.gain < WRONG_VS_RIGHT * right) continue;
       const related = [...s.remaining, ...this.recent()].some((n) => RELATED.has(Math.abs(n - o.midi)));
       if (related) continue;
       play(o.midi, o.t);

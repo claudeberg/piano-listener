@@ -13,7 +13,7 @@ Polyphonic piano transcription in TypeScript for the browser and Node, on **onnx
 
 Neither model has a polyphony limit: both decode each of the 88 keys independently.
 
-**Demo site:** https://claudeberg.github.io/piano-listener/ (`site/`, deployed by `.github/workflows/deploy.yml`). It offers live listening (microphone, or example clips played through the speakers, scored against their notes) and accurate offline transcription of files with MIDI download.
+**Demo site:** https://claudeberg.github.io/piano-listener/ (`site/`, deployed by `.github/workflows/deploy.yml`). It offers live listening (microphone, or example clips played through the speakers, scored against their notes) a "Practice a song" wait mode (the piano learner's songs; the song waits for the shown keys) to compare the wait-mode note detectors on a real setup, and accurate offline transcription of files with MIDI download.
 
 **Binary files are stored in Git LFS** (`.gitattributes`); run `git lfs install` before cloning.
 
@@ -126,7 +126,7 @@ src/resample.ts    sinc resampler
 src/node.ts        model loading from disk + WAV reader (PCM 8/16/24/32, float 32/64)
 models/            transkun-backbone.onnx (52.7 MB), transkun-scorer.onnx, transkun-heads.onnx, windows.f32, params.json,
                    amt-step.onnx (53.7 MB), amt-mel-basis.f32  (all in Git LFS)
-site/              demo site (Vite): live + file transcription
+site/              demo site (Vite): live transcription, practice (wait mode), file transcription
 tools/             export.py (PyPI weights → ONNX), parity.py, run_ref.py, compare.py, eval.py, make_stress.py
 test/              unit tests + end-to-end regression against the PyTorch output
 ```

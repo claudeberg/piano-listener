@@ -149,3 +149,25 @@ footer {
   color: #666;
   font-size: 0.85em;
 }
+select {
+  font: inherit;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid #bbb;
+  border-radius: 6px;
+  background: #fff;
+  min-height: 44px;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
+.mic {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #fbfbfa;
+  padding: 0.25rem 0;
+}

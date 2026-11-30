@@ -186,7 +186,12 @@ export class NoteDetector {
    * @param rejectNoise  drop onsets whose noise share exceeds MAX_NOISE_SHARE
    *   (wait mode; off for transcription, see MAX_NOISE_SHARE)
    */
-  constructor(readonly dict: NoteDictionary = new NoteDictionary(), private readonly rejectNoise = true) {}
+  constructor(
+    readonly dict: NoteDictionary = new NoteDictionary(),
+    private readonly rejectNoise = true,
+    /** bassMask: automatic missing-bass detection (see BASS_HZ); on by default, off = piano-trainer's original */
+    private readonly opts: { bassMask?: boolean } = {},
+  ) {}
 
   reset(): void {
     this.spectra = []; this.hGain.clear(); this.noiseGain = 0; this.flux = []; this.times = [];
@@ -328,7 +333,7 @@ export class NoteDetector {
   /** Missing-bass detection at a confirmed onset (see BASS_HZ); `pre` = frames before the onset in lowDb/highDb. */
   /** Missing-bass detection at a confirmed onset (see BASS_HZ); `pre` = frames before the onset in lowDb/highDb. */
   private updateBassMask(pre: number, candidates: readonly number[]): void {
-    if (this.bassHeard) return;
+    if (this.bassHeard || this.opts.bassMask === false) return;
     const lin = (db: number) => 10 ** (db / 20);
     const rise = (h: number[]) => ({
       db: Math.max(...h.slice(pre)) - Math.min(...h.slice(0, pre)),

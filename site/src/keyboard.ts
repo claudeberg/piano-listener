@@ -1,4 +1,4 @@
-/** 88-key keyboard; `draw(held)` highlights the given MIDI pitches. */
+/** 88-key keyboard; `draw(colors)` fills the given MIDI pitches with their colour. */
 const BLACK = new Set([1, 3, 6, 8, 10]);
 
 export class Keyboard {
@@ -18,7 +18,7 @@ export class Keyboard {
     this.canvas.style.height = `${cssHeight}px`;
   }
 
-  draw(held: ReadonlySet<number>) {
+  draw(colors: ReadonlyMap<number, string>) {
     const { ctx, canvas } = this;
     const W = canvas.width, H = canvas.height;
     const whites: number[] = [];
@@ -27,7 +27,7 @@ export class Keyboard {
     ctx.clearRect(0, 0, W, H);
     const xOfWhite = new Map(whites.map((p, i) => [p, i * ww]));
     for (const p of whites) {
-      ctx.fillStyle = held.has(p) ? "#2a7de1" : "#fff";
+      ctx.fillStyle = colors.get(p) ?? "#fff";
       ctx.fillRect(xOfWhite.get(p)!, 0, ww - 1, H);
       ctx.strokeStyle = "#999";
       ctx.strokeRect(xOfWhite.get(p)! + 0.5, 0.5, ww - 1, H - 1);
@@ -35,7 +35,7 @@ export class Keyboard {
     for (let p = 22; p <= 108; p++) {
       if (!BLACK.has(p % 12)) continue;
       const x = xOfWhite.get(p - 1)! + ww * 0.65;
-      ctx.fillStyle = held.has(p) ? "#2a7de1" : "#222";
+      ctx.fillStyle = colors.get(p) ?? "#222";
       ctx.fillRect(x, 0, ww * 0.7, H * 0.62);
     }
   }
