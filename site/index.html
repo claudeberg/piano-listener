@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Piano Listener — piano audio to notes, in your browser</title>
+    <!-- Adds COOP/COEP via a service worker so WASM threads work on GitHub Pages (reloads once on first visit). -->
+    <script src="./coi-serviceworker.js"></script>
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <header>
+      <h1>Piano Listener</h1>
+      <p class="lede">
+        Polyphonic piano transcription that runs entirely in your browser: audio in, notes with timing, velocity and
+        pedal out. Nothing is uploaded. Model: <a href="https://github.com/Yujia-Yan/Transkun">Transkun 2.0</a> on
+        onnxruntime-web (WebAssembly).
+      </p>
+    </header>
+
+    <main>
+      <section class="inputs" aria-label="Audio input">
+        <label class="button">
+          Open audio file
+          <input id="file" type="file" accept="audio/*,video/*" hidden />
+        </label>
+        <button id="record" type="button">Record</button>
+        <span class="sep">or try:</span>
+        <button class="example" type="button" data-example="bach">Bach, Prelude in C (bars 1–11)</button>
+        <button class="example" type="button" data-example="chords">Chord test (6–10-note chords)</button>
+      </section>
+
+      <section class="status" aria-live="polite">
+        <p id="status">Choose a recording, record from the microphone, or try an example.</p>
+        <progress id="progress" hidden></progress>
+      </section>
+
+      <section id="results" hidden>
+        <dl id="stats" class="stats"></dl>
+        <p id="accuracy" class="accuracy" hidden></p>
+        <div class="actions">
+          <button id="play-original" type="button">▶ Original</button>
+          <button id="play-transcription" type="button">▶ Transcription</button>
+          <button id="stop" type="button" disabled>■ Stop</button>
+          <a id="download-midi" class="button" download="transcription.mid">Download MIDI</a>
+          <a id="download-json" class="button" download="transcription.json">Download JSON</a>
+        </div>
+        <div class="roll" id="roll-container">
+          <canvas id="keys" width="48" height="528"></canvas>
+          <div class="roll-scroll" id="roll-scroll"><canvas id="roll" height="528"></canvas></div>
+        </div>
+        <p id="legend" class="legend"></p>
+      </section>
+    </main>
+
+    <footer>
+      <p>
+        Offline transcription: audio is processed in 16 s windows, taking roughly 1–3× the audio length on a recent
+        laptop (slower on phones and tablets). Peak memory is about 1.5 GB. Notes end at key release; sustain-pedal
+        intervals are shown in grey.
+      </p>
+      <p>
+        Transkun © Yujia Yan, Frank Cwitkowitz, Zhiyao Duan (MIT). onnxruntime-web (MIT). coi-serviceworker (MIT).
+        Examples synthesized with the FluidR3 GM piano.
+      </p>
+    </footer>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

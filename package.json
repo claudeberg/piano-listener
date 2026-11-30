@@ -1,0 +1,45 @@
+{
+  "name": "piano-listener",
+  "version": "0.1.0",
+  "description": "Polyphonic piano transcription (audio -> notes/MIDI) in the browser and Node: Transkun 2.0 on onnxruntime-web (WASM).",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./node": {
+      "types": "./dist/node.d.ts",
+      "default": "./dist/node.js"
+    }
+  },
+  "bin": {
+    "piano-listener": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "models"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p site/tsconfig.json",
+    "test": "node --import tsx --test test/*.test.ts",
+    "site": "vite --config site/vite.config.ts",
+    "site:build": "vite build --config site/vite.config.ts",
+    "site:preview": "vite preview --config site/vite.config.ts"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "onnxruntime-web": "1.31.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "coi-serviceworker": "^0.1.7",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0"
+  },
+  "private": true
+}
