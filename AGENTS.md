@@ -8,6 +8,14 @@ Read README.md first. The sections an app integrator needs are under "Realtime m
 - "Wait mode and the NMF detectors".
 
 ## Rules for this repo
+- **Keep the docs current in the same commit as the change.** When behaviour, an API, a default, a measured number or a file layout changes, update every place that describes it:
+  - `README.md`: tables, API sections, gate and event semantics, "Layout";
+  - `bench/README.md`: results and the list of changes;
+  - this file;
+  - code comments and option docs in `src/`;
+  - the demo's explanatory text in `site/index.html`.
+
+  Re-measure figures instead of keeping stale ones; mark any figure you could not re-measure as such. Before committing, search the docs for the names you changed (`grep -rn <name> README.md bench/README.md AGENTS.md site/index.html`). A change whose docs are out of date is not done.
 - **Binary files go in Git LFS, always** (`.gitattributes` covers onnx, f32, i8, wav, m4a, flac, mid, npz, pt). Check `git lfs ls-files` before committing anything binary. Run `git lfs pull` after cloning, or tests fail with "not a RIFF/WAVE file".
 - **Before pushing:** `npm run typecheck && npm test && npm run site:build`. Pushing to main deploys the demo to GitHub Pages through `.github/workflows/deploy.yml`; never upload Pages by hand.
 - **Changes to the NMF or wait-mode logic:** run `npm run bench` (after `npm run fixtures`) and compare with the table in `bench/README.md`.
