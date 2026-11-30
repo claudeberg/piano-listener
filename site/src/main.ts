@@ -1,4 +1,4 @@
-import type { Transcription } from "../../src/index.js";
+import { AMT_GATE_THRESHOLD, type Transcription } from "../../src/index.js";
 import { LiveSession } from "./live.js";
 import { PianoRoll, type RollNote } from "./roll.js";
 import { Keyboard } from "./keyboard.js";
@@ -33,6 +33,29 @@ const liveRoll = new PianoRoll($<HTMLCanvasElement>("live-roll"));
 const keyboard = new Keyboard($<HTMLCanvasElement>("keyboard"));
 
 const WINDOW_S = 8; // seconds of history shown while live
+
+/* mic sensitivity and level meter */
+const gainInput = $<HTMLInputElement>("gain");
+const gainValue = $<HTMLOutputElement>("gain-value");
+const GAIN_KEY = "piano-listener.micGainDb";
+/** meter position (%) of a peak level; sqrt keeps quiet signals visible */
+const meterPos = (peak: number) => Math.min(100, Math.sqrt(peak) * 100);
+// The gate measures peak-to-peak; for a signal symmetric around 0 that is twice the peak.
+$<HTMLDivElement>("gate-tick").style.left = `${meterPos(AMT_GATE_THRESHOLD / 2)}%`;
+let clipUntil = 0;
+function setGain(db: number) {
+  gainInput.value = String(db);
+  gainValue.textContent = `+${db} dB`;
+  live.setMicGainDb(db);
+}
+gainInput.oninput = () => {
+  setGain(Number(gainInput.value));
+  try {
+    localStorage.setItem(GAIN_KEY, gainInput.value);
+  } catch {
+    /* storage unavailable: the setting just isn't remembered */
+  }
+};
 let groundTruth: RollNote[] = [];
 let mode: "idle" | "mic" | "clip" = "idle";
 let lastUpdate: { gated: boolean; backlog: number; stepMs: number; stepMaxMs: number; processed: number } | null = null;
@@ -45,7 +68,10 @@ const live = new LiveSession(modelBase, {
     lastUpdate = u;
   },
   onLevel(peak) {
-    level.style.width = `${Math.min(100, Math.sqrt(peak) * 100)}%`; // sqrt: readable at low levels
+    level.style.width = `${meterPos(peak)}%`;
+    // input is clipped to [-1, 1] before the model; flag it for a second so it is noticeable
+    if (peak >= 0.99) clipUntil = performance.now() + 1000;
+    level.classList.toggle("clip", performance.now() < clipUntil);
   },
   onError(message) {
     liveStatus.textContent = `Error: ${message}`;
@@ -132,7 +158,11 @@ function frame() {
     liveStats.textContent =
       `Delay ≈ 160 ms model + ≤ 32 ms hop + ${u.stepMs.toFixed(1)} ms compute (max ${u.stepMaxMs.toFixed(1)})` +
       (u.backlog > 0.1 ? ` · falling behind by ${u.backlog.toFixed(1)} s` : "") +
-      (u.gated ? " · input too quiet: paused (silence gate)" : "") +
+      (u.gated
+        ? mode === "mic"
+          ? " · input below the listening threshold (tick on the meter): raise the mic sensitivity"
+          : " · input too quiet: paused (silence gate)"
+        : "") +
       ` · ${live.notes.length} notes`;
   }
   requestAnimationFrame(frame);
@@ -144,6 +174,15 @@ function sizeLive() {
   keyboard.fit(w, 70);
 }
 
+{
+  let saved = 0;
+  try {
+    saved = Number(localStorage.getItem(GAIN_KEY) ?? 0);
+  } catch {
+    /* storage unavailable */
+  }
+  setGain(Number.isFinite(saved) ? Math.max(0, Math.min(40, Math.round(saved))) : 0);
+}
 listenBtn.onclick = () => (mode === "mic" ? finish() : start("mic"));
 stopBtn.onclick = () => finish();
 for (const b of exampleBtns) b.onclick = () => start(b.dataset.example as "bach" | "chords");

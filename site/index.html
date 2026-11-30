@@ -30,7 +30,14 @@
           <button class="example" type="button" data-example="chords">6–10-note chords</button>
           <button id="stop" type="button" disabled>■ Stop</button>
         </div>
-        <div class="meter" title="Input level"><div id="level"></div></div>
+        <div class="input-row">
+          <label for="gain">Mic sensitivity <output id="gain-value" for="gain">+0 dB</output></label>
+          <input id="gain" type="range" min="0" max="40" step="1" value="0" />
+          <div class="meter" title="Input level after sensitivity; the tick is where the model starts listening">
+            <div id="level"></div>
+            <div id="gate-tick"></div>
+          </div>
+        </div>
         <p id="live-status" class="status" aria-live="polite"></p>
         <progress id="live-progress" hidden></progress>
         <canvas id="live-roll" class="roll"></canvas>

@@ -25,6 +25,10 @@ const MEL_FRAMES = 7;
 const AUDIO_BUF = 5120; // their audio_buffer length
 const N_KEYS = 88;
 const N_STATES = 5;
+/** online_amt's silence gate: peak-to-peak below this over the last 5120 samples... */
+export const AMT_GATE_THRESHOLD = 0.05;
+/** ...for more than this many consecutive hops (3.2 s) pauses the model. */
+export const AMT_GATE_PATIENCE = 100;
 /** Hops between the end of the audio a step consumed and the centre of the frame it describes. */
 export const AMT_DELAY_HOPS = 5;
 
@@ -137,8 +141,8 @@ export class RealtimeStream {
     this.c = new ort.Tensor("float32", zeros.slice(), [2, 1, 512]);
     // their mel_buffer starts as the mel of 5120 zero samples: log(1e-5) everywhere
     this.mel.fill(Math.fround(Math.log(1e-5)));
-    this.gateThreshold = opts.gateThreshold ?? 0.05;
-    this.gatePatience = opts.gatePatience ?? 100;
+    this.gateThreshold = opts.gateThreshold ?? AMT_GATE_THRESHOLD;
+    this.gatePatience = opts.gatePatience ?? AMT_GATE_PATIENCE;
   }
 
   /**

@@ -29,6 +29,9 @@ export class LiveSession {
    *  the model keeps advancing after a clip ends or a microphone track pauses */
   private keepAlive: ConstantSourceNode | null = null;
   private mic: MediaStream | null = null;
+  /** gain applied to the microphone only (dB); examples are played unchanged */
+  private micGainDb = 0;
+  private micGain: GainNode | null = null;
   private loaded: Promise<void> | null = null;
   /** context time (s) of stream sample 0 */
   private streamStartCtx = 0;
@@ -56,6 +59,12 @@ export class LiveSession {
     return this.loaded;
   }
 
+  /** Microphone sensitivity in dB (applies immediately while listening). */
+  setMicGainDb(db: number): void {
+    this.micGainDb = db;
+    if (this.micGain) this.micGain.gain.value = 10 ** (db / 20);
+  }
+
   /** Stream time now (s). */
   now(): number {
     return this.ctx ? this.ctx.currentTime - this.streamStartCtx : 0;
@@ -80,7 +89,9 @@ export class LiveSession {
     await this.load();
     await this.begin();
     this.source = ctx.createMediaStreamSource(this.mic);
-    this.source.connect(this.node!);
+    this.micGain = ctx.createGain();
+    this.micGain.gain.value = 10 ** (this.micGainDb / 20);
+    this.source.connect(this.micGain).connect(this.node!);
   }
 
   /** Play `buffer` and transcribe it live. Resolves with the clip's start on the stream timeline. */
@@ -113,6 +124,8 @@ export class LiveSession {
     }
     this.source?.disconnect();
     this.source = null;
+    this.micGain?.disconnect();
+    this.micGain = null;
     this.keepAlive?.stop();
     this.keepAlive?.disconnect();
     this.keepAlive = null;

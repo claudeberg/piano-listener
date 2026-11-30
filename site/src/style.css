@@ -56,18 +56,45 @@ button:disabled {
 .sep {
   color: #666;
 }
-.meter {
-  height: 6px;
-  background: #e6e6e6;
-  border-radius: 3px;
+.input-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
   margin: 0.75rem 0 0.25rem;
+}
+.input-row output {
+  display: inline-block;
+  min-width: 4.5em;
+  font-variant-numeric: tabular-nums;
+}
+#gain {
+  width: 220px;
+  min-height: 44px; /* touch target */
+}
+.meter {
+  position: relative;
+  flex: 1 1 200px;
+  height: 8px;
+  background: #e6e6e6;
+  border-radius: 4px;
   overflow: hidden;
 }
-.meter > div {
+.meter > #level {
   height: 100%;
   width: 0;
   background: #2e7d32;
   transition: width 60ms linear;
+}
+.meter > #level.clip {
+  background: #c62828;
+}
+.meter > #gate-tick {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: #555;
 }
 .status {
   min-height: 1.4em;

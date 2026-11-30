@@ -6,7 +6,16 @@ export type { TranscriberAssets, TranscriberOptions, TranscribeOptions } from ".
 export type { Note, PedalEvent, Transcription, AudioInput, TranskunParams } from "./types.js";
 export { toMidi } from "./midi.js";
 export { resample, StreamResampler } from "./resample.js";
-export { RealtimeTranscriber, RealtimeStream, KeyState, AMT_SAMPLE_RATE, AMT_HOP, AMT_DELAY_HOPS } from "./realtime.js";
+export {
+  RealtimeTranscriber,
+  RealtimeStream,
+  KeyState,
+  AMT_SAMPLE_RATE,
+  AMT_HOP,
+  AMT_DELAY_HOPS,
+  AMT_GATE_THRESHOLD,
+  AMT_GATE_PATIENCE,
+} from "./realtime.js";
 export type { RealtimeAssets, RealtimeOptions, NoteEvent } from "./realtime.js";
 
 export interface FetchAssetsOptions {
