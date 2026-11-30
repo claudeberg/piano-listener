@@ -25,7 +25,7 @@
         </p>
         <div class="controls">
           <button id="listen" type="button" class="primary">● Listen</button>
-          <span class="sep">or play an example through the speakers and transcribe it live:</span>
+          <span class="sep">or try an example (played to you and fed straight to the model, not through the microphone):</span>
           <button class="example" type="button" data-example="bach">Bach, Prelude in C</button>
           <button class="example" type="button" data-example="chords">6–10-note chords</button>
           <button id="stop" type="button" disabled>■ Stop</button>
@@ -44,8 +44,8 @@
         <canvas id="keyboard" class="keyboard"></canvas>
         <p id="live-stats" class="stats"></p>
         <p id="live-legend" class="legend" hidden>
-          <span class="sw ok"></span> detected, matches the score <span class="sw bad"></span> detected, not in the score
-          <span class="sw gt"></span> in the score (outline). Onsets count as matching within ±50 ms.
+          <span class="sw ok"></span> detected, start matches the score <span class="sw bad"></span> detected, not in the score
+          <span class="sw gt"></span> in the score (outline). A detected bar longer than its outline is a note held too long.
         </p>
       </section>
 

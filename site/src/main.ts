@@ -2,7 +2,7 @@ import { AMT_GATE_THRESHOLD, type Transcription } from "../../src/index.js";
 import { LiveSession } from "./live.js";
 import { PianoRoll, type RollNote } from "./roll.js";
 import { Keyboard } from "./keyboard.js";
-import { scoreOnsets } from "./evaluate.js";
+import { scoreNotes } from "./evaluate.js";
 import type { FromOffline, ToOffline } from "./protocol.js";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -133,11 +133,12 @@ function finish() {
   keyboard.draw(new Set());
   const end = Math.max(1, ...live.notes.map((n) => n.end ?? n.start), ...groundTruth.map((n) => n.end ?? n.start));
   if (wasClip && groundTruth.length) {
-    const s = scoreOnsets(live.notes, groundTruth);
+    const s = scoreNotes(live.notes, groundTruth);
+    const pct = (x: number) => `${(x * 100).toFixed(1)} %`;
     liveStatus.textContent =
-      `Done. Onsets vs the score (±50 ms): precision ${(s.precision * 100).toFixed(1)} %, ` +
-      `recall ${(s.recall * 100).toFixed(1)} %, F1 ${(s.f1 * 100).toFixed(1)} % ` +
-      `(${s.matched} of ${s.reference} notes found, ${s.estimated - s.matched} extra).`;
+      `Done. Note starts (±50 ms): F1 ${pct(s.onset.f1)} — ${s.onset.matched} of ${s.reference} found, ` +
+      `${s.estimated - s.onset.matched} extra. ` +
+      `Starts and ends (end within 50 ms or 20 % of the note): F1 ${pct(s.onsetOffset.f1)}.`;
     liveLegend.hidden = false;
   } else if (live.notes.length) {
     liveStatus.textContent = `Stopped. ${live.notes.length} notes.`;
