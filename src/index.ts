@@ -15,6 +15,10 @@ export {
   AMT_DELAY_HOPS,
   AMT_GATE_THRESHOLD,
   AMT_GATE_PATIENCE,
+  AMT_RELEASE_DB,
+  AMT_RELEASE_HOPS,
+  AMT_KEY_RELEASE_DB,
+  AMT_NOISE_MARGIN,
 } from "./realtime.js";
 export type { RealtimeAssets, RealtimeOptions, NoteEvent } from "./realtime.js";
 

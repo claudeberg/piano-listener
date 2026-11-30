@@ -26,7 +26,7 @@ Neither model has a polyphony limit: both decode each of the 88 keys independent
 3. runs one step of the 2-layer LSTM, fed with the previous key states;
 4. picks 5 states per key, with onset and re-onset probabilities ×2 before the argmax (their decision rule).
 
-Their silence gate is kept (configurable). What it measures matters when tuning it: see below.
+Their silence gate is kept (configurable). What it measures matters when tuning it: see below. A release rule is added, because the model alone holds some notes for seconds (see the event semantics below).
 
 ```ts
 import { RealtimeTranscriber, fetchRealtimeAssets } from "piano-listener";
@@ -41,7 +41,15 @@ Event `time` is latency-compensated: it is when the key was played on the stream
 
 - **`push()` is ordered and chunk-agnostic.** Any block size works; calls are queued, and each promise resolves with the events of every complete 512-sample hop (at 16 kHz) so far. Splitting the same audio differently gives identical events (tested).
 - **Ons and offs have the same delay.** Both are dated `time` = when it happened on the stream timeline. Both are *reported* about 160 ms + up to 32 ms + compute later. No event is ever revised after it is sent. An app that applies events on arrival (ignoring `time`) gets correct note lengths, shifted by about 0.2 s.
-- **A note ends only when the model or the gate ends it.** The model emits "off" when a key leaves onset/re-onset/sustain. It can keep a key in sustain through a slow fade into silence. This is seen as notes held for seconds after release, from a tablet's speaker and in a room (not reproduced offline: the test clips end abruptly). The only other release is the silence gate, below. There is no level-based release (yet).
+- **Three things end a note:** the model, the release rule and the silence gate.
+  - **The model** emits "off" when a key leaves onset/re-onset/sustain. On its own it keeps some keys in sustain for seconds after the key is let go: up to 8.6 s on real-piano renders with room noise (measured; table below).
+  - **The release rule** (not part of online_amt) ends a note when any of these holds for 4 hops (128 ms):
+    - the energy at *each* of the key's first 3 harmonics drops 10 dB below its peak of the last 320 ms (`keyReleaseDb`, default `AMT_KEY_RELEASE_DB`). This is a damper-fast drop; a held note decays much slower, and requiring every harmonic keeps a released C5 from ending a held C4;
+    - the input level falls 30 dB below its level at the strike (`releaseDb`, default `AMT_RELEASE_DB`);
+    - the input level comes within 6 dB of the tracked noise floor (`AMT_NOISE_MARGIN`).
+
+    Release-rule offs are dated when the level dropped. The model's states are untouched, so its own later "off" is silent and a new strike is still reported. Pass `releaseDb: Infinity, keyReleaseDb: Infinity` for online_amt's behaviour.
+  - **The silence gate:** see below.
 - **Wait-mode (onset-only) consumers can ignore offs.** Sustained notes do not block anything there.
 
 ### The silence gate: what it measures
@@ -49,7 +57,7 @@ Event `time` is latency-compensated: it is when the key was played on the stream
 - **Signal:** the input after resampling to 16 kHz and clamping to [−1, 1]. It is the same signal the model sees, so it includes any gain the app applies first.
 - **Measure:** peak-to-peak (max − min) over the newest 5120 samples (320 ms). This is not RMS, and it is not dBFS.
 - **Closes:** after more than `gatePatience` hops (default 100 = 3.2 s) below `gateThreshold` (default 0.05), so roughly 3.5 s after the sound drops below it. On closing, it emits "off" for every sounding key at that hop and stops running the model until the level rises again.
-- **Lowering `gateThreshold` effectively disables this release in a real room.** White noise at −60 dBFS RMS (0.001) has a peak-to-peak of about 0.006–0.008 over 5120 samples. A threshold of 0.005 is therefore never reached by a quiet room's mic noise. That holds even while an RMS level meter that bottoms out at −60 dBFS shows 0. If quiet playing needs a low gate, the app also needs another way to end held notes.
+- **Lowering `gateThreshold` effectively disables the gate in a real room.** White noise at −60 dBFS RMS (0.001) has a peak-to-peak of about 0.006–0.008 over 5120 samples. A threshold of 0.005 is therefore never reached by a quiet room's mic noise. That holds even while an RMS level meter that bottoms out at −60 dBFS shows 0. Held notes are then ended by the release rule, not by the gate.
 - `stream.gated` says whether the gate is closed now. Show it, or log it next to the level, when diagnosing held notes.
 
 ### Running it in the browser
@@ -59,6 +67,20 @@ Event `time` is latency-compensated: it is when the key was played on the stream
 - **Bundling onnxruntime-web into a worker:** its threads start as `em-pthread` workers of the *same* script. Guard the worker's `self.onmessage` with `isOrtThread()` (`site/src/worker-guard.ts`), or multi-threaded inference hangs.
 - **Model files:** `amt-step.onnx` (53.7 MB) and `amt-mel-basis.f32` are loaded by `fetchRealtimeAssets(base)`, with optional `onProgress(loaded, total)`. `total` is undefined when the server compresses the response.
 - **Copies elsewhere:** claudeberg/piano-trainer vendors `src/realtime.ts`, `src/fft.ts` and `src/resample.ts` unchanged (see its `src/audio/neural/SOURCE.md`), and loads the model files from this repo's Pages site. Its copy does not update itself; keep changes to those files backwards compatible.
+
+Note ends, measured with `npm run bench:release`:
+- **Renders:** real-piano renders (Salamander samples; key release = an 80 ms damper) of melody, chords, notes released under held notes, soft playing and staccato.
+- **Noise:** three room-noise levels.
+- **Counts:** "late" is an end reported more than 0.5 s after the key release; "early" is more than 0.1 s before it.
+
+| | notes found | late | early | end error, median / p90 / max |
+|---|---|---|---|---|
+| gate 0.05, no release rule | 133/138 | 25 | 0 | 0.01 / 3.50 / 6.22 s |
+| gate 0.05, release rule | 133/138 | 2 | 0 | 0.01 / 0.19 / 0.58 s |
+| gate 0.005, no release rule | 133/138 | 25 | 0 | 0.01 / 5.50 / 8.60 s |
+| gate 0.005, release rule | 133/138 | 2 | 0 | 0.01 / 0.19 / 0.58 s |
+
+On the example clips the rule leaves onset F1 unchanged (Bach 0.991, chords 0.786). The worst end error goes from 7.75 s to 1.81 s (Bach) and from 0.90 s to 0.13 s (chords). Not measured: a tablet's synthesized piano through its own speaker, where the problem was reported. Strongly beating strings or a synth with tremolo could dip all three harmonics at once and end a held note early.
 
 Verification: `test/realtime.test.ts` checks per-hop states against `tools/online_amt_ref.py`, and all 933 hops × 88 keys of the chord fixture are identical. It also checks that arbitrary input chunking gives identical events. `tools/online_amt_ref.py` is a line-by-line re-implementation of the authors' streaming code, not their code itself: it loads only the weights, through PyTorch's safe loader. The checkpoint differs from the paper's best configuration (LSTM 512 instead of 768), so the paper's 0.9467 MAESTRO onset F1 does not transfer directly. The F1 figures above are my own measurements.
 

@@ -29,6 +29,38 @@ const N_STATES = 5;
 export const AMT_GATE_THRESHOLD = 0.05;
 /** ...for more than this many consecutive hops (3.2 s) pauses the model. */
 export const AMT_GATE_PATIENCE = 100;
+/**
+ * Release on decay (not in online_amt): a sounding note is ended once the input level has stayed
+ * this many dB below its level when the note was struck... The model alone keeps some notes in
+ * "sustain" through silence, until the gate's patience runs out (~3.5 s).
+ */
+export const AMT_RELEASE_DB = 30;
+/** ...for this many consecutive hops (128 ms). */
+export const AMT_RELEASE_HOPS = 4;
+/**
+ * A note is also ended once the input level is within this factor (6 dB) of the noise floor: a soft
+ * note, or one struck in noise, may never fall AMT_RELEASE_DB below its strike.
+ */
+export const AMT_NOISE_MARGIN = 2;
+/**
+ * Per key: a note is also ended when the energy at each of its first KEY_HARMONICS harmonics
+ * (±KEY_CENTS) falls this many dB below that harmonic's peak over the last KEY_WINDOW hops, and
+ * stays there for AMT_RELEASE_HOPS hops. Every harmonic must drop: releasing C5 must not end a held
+ * C4, whose 2nd harmonic C5 shares. A damper makes that drop within ~150 ms; a held note decays far slower.
+ * Unlike the input level, this ends a note while other notes still sound (legato, a note released
+ * under a held chord).
+ */
+export const AMT_KEY_RELEASE_DB = 10;
+const KEY_HARMONICS = 3;
+const KEY_CENTS = 50;
+/** Hops of per-key energy history (320 ms). */
+const KEY_WINDOW = 10;
+/** Hops after the onset report before the per-key rule applies (the attack's own fast decay). */
+const KEY_SETTLE_HOPS = 6;
+/** The noise floor follows the quietest hop at once and rises by at most 1 dB/s (a noise source turning on). */
+const FLOOR_RISE_PER_HOP = 10 ** (1 / 20 * (512 / 16000));
+/** Hops of input level kept to find a note's strike level (the onset is reported 5 hops late). */
+const STRIKE_HOPS = 8;
 /** Hops between the end of the audio a step consumed and the centre of the frame it describes. */
 export const AMT_DELAY_HOPS = 5;
 
@@ -57,6 +89,16 @@ export interface RealtimeOptions {
    */
   gateThreshold?: number;
   gatePatience?: number;
+  /**
+   * End a note once the input level (peak-to-peak per hop) stays `releaseDb` below the level of
+   * its strike, or within AMT_NOISE_MARGIN of the noise floor, for AMT_RELEASE_HOPS hops; the event
+   * is dated when the level dropped. Default AMT_RELEASE_DB (30). Infinity turns both level
+   * conditions off; with `keyReleaseDb: Infinity` too, notes end only when the model or the gate
+   * ends them, as in online_amt.
+   */
+  releaseDb?: number;
+  /** Per-key release: the drop in dB (see AMT_KEY_RELEASE_DB). Default AMT_KEY_RELEASE_DB; Infinity turns it off. */
+  keyReleaseDb?: number;
 }
 
 export interface NoteEvent {
@@ -122,7 +164,22 @@ export class RealtimeStream {
   private readonly prev = new BigInt64Array(N_KEYS);
   private pending = new Float32Array(0);
   private underThreshold = 0;
-  private readonly active = new Set<number>();
+  /** sounding keys -> input level (peak-to-peak) at their strike */
+  private readonly active = new Map<number, number>();
+  /** peak-to-peak of each of the last STRIKE_HOPS hops, newest last */
+  private readonly hopLevels = new Float32Array(STRIKE_HOPS);
+  /** consecutive hops each sounding key has been below its release level */
+  private readonly quietHops = new Int32Array(N_KEYS);
+  private readonly releaseRatio: number;
+  private readonly keyRatio: number;
+  /** per key: [lo, hi) FFT bin ranges of its harmonics (KEY_HARMONICS of them, or fewer near Nyquist), flattened as lo0,hi0,lo1,hi1,... */
+  private readonly keyBins: Int32Array[];
+  /** per key and harmonic: energy over the last KEY_WINDOW hops (ring, [(key * KEY_HARMONICS + h) * KEY_WINDOW + hop % KEY_WINDOW]) */
+  private readonly keyEnergy = new Float64Array(N_KEYS * KEY_HARMONICS * KEY_WINDOW);
+  /** per sounding key: hops since its onset report */
+  private readonly keyAge = new Int32Array(N_KEYS);
+  /** quietest recent hop level (peak-to-peak); see FLOOR_RISE_PER_HOP */
+  private noiseFloor = Infinity;
   private chain: Promise<unknown> = Promise.resolve();
   private readonly gateThreshold: number;
   private readonly gatePatience: number;
@@ -143,6 +200,21 @@ export class RealtimeStream {
     this.mel.fill(Math.fround(Math.log(1e-5)));
     this.gateThreshold = opts.gateThreshold ?? AMT_GATE_THRESHOLD;
     this.gatePatience = opts.gatePatience ?? AMT_GATE_PATIENCE;
+    this.releaseRatio = 10 ** (-(opts.releaseDb ?? AMT_RELEASE_DB) / 20);
+    this.keyRatio = 10 ** (-(opts.keyReleaseDb ?? AMT_KEY_RELEASE_DB) / 10); // energy: power ratio
+    const binHz = AMT_SAMPLE_RATE / WIN;
+    const nb = WIN / 2 + 1;
+    this.keyBins = Array.from({ length: N_KEYS }, (_, k) => {
+      const f0 = 440 * 2 ** ((k + 21 - 69) / 12);
+      const r = [];
+      for (let h = 1; h <= KEY_HARMONICS; h++) {
+        const f = f0 * h;
+        const lo = Math.max(1, Math.floor(f * 2 ** (-KEY_CENTS / 1200) / binHz));
+        const hi = Math.min(nb, Math.max(lo + 1, Math.ceil(f * 2 ** (KEY_CENTS / 1200) / binHz) + 1));
+        if (lo < nb) r.push(lo, hi);
+      }
+      return Int32Array.from(r);
+    });
   }
 
   /**
@@ -186,12 +258,21 @@ export class RealtimeStream {
       if (v > mx) mx = v;
     }
     this.underThreshold = mx - mn < this.gateThreshold ? this.underThreshold + 1 : 0;
+    let hmn = Infinity, hmx = -Infinity;
+    for (let i = AUDIO_BUF - AMT_HOP; i < AUDIO_BUF; i++) {
+      if (a[i] < hmn) hmn = a[i];
+      if (a[i] > hmx) hmx = a[i];
+    }
+    this.hopLevels.copyWithin(0, 1);
+    this.hopLevels[STRIKE_HOPS - 1] = hmx - hmn;
+    // from 1e-6 up, so a floor of exact digital silence can still rise when noise starts
+    this.noiseFloor = Math.min(hmx - hmn, Math.max(this.noiseFloor, 1e-6) * FLOOR_RISE_PER_HOP);
     const time = (this.hops + 1 - AMT_DELAY_HOPS) * (AMT_HOP / AMT_SAMPLE_RATE);
     this.hops++;
 
     if (this.underThreshold > this.gatePatience) {
       // gate closed: model not run, states held (as in online_amt); report every key released
-      if (!this.gated) for (const k of this.active) events.push({ type: "off", pitch: k + 21, time });
+      if (!this.gated) for (const k of this.active.keys()) events.push({ type: "off", pitch: k + 21, time });
       this.active.clear();
       this.gated = true;
       return;
@@ -202,6 +283,14 @@ export class RealtimeStream {
     this.fft.power(a, AUDIO_BUF - WIN, this.hann, this.power, 0);
     const nb = WIN / 2 + 1;
     for (let k = 0; k < nb; k++) this.mag[k] = Math.sqrt(this.power[k] * WIN); // ortho power -> |X|
+    for (let k = 0; k < N_KEYS; k++) {
+      const b = this.keyBins[k];
+      for (let i = 0; i < b.length; i += 2) {
+        let e = 0;
+        for (let j = b[i]; j < b[i + 1]; j++) e += this.power[j];
+        this.keyEnergy[(k * KEY_HARMONICS + i / 2) * KEY_WINDOW + (this.hops % KEY_WINDOW)] = e;
+      }
+    }
     const mel = this.mel;
     mel.copyWithin(0, N_MELS);
     const base = (MEL_FRAMES - 1) * N_MELS;
@@ -240,12 +329,48 @@ export class RealtimeStream {
       if (isOn && !wasOn) {
         if (this.active.has(k)) events.push({ type: "off", pitch: k + 21, time });
         events.push({ type: "on", pitch: k + 21, time });
-        this.active.add(k);
+        // the strike is in the newest STRIKE_HOPS hops: the model reports it AMT_DELAY_HOPS late
+        let strike = 0;
+        for (const l of this.hopLevels) strike = Math.max(strike, l);
+        this.active.set(k, strike);
+        this.quietHops[k] = 0;
+        this.keyAge[k] = 0;
       } else if ((best === KeyState.Off || best === KeyState.Offset) && this.active.has(k)) {
         events.push({ type: "off", pitch: k + 21, time });
         this.active.delete(k);
       }
     }
     out.probs.dispose?.();
+    this.releaseDecayed(events, time);
+  }
+
+  /**
+   * Release on decay. Keys the model still holds are removed from `active` but keep their model
+   * state, so the model's own decisions continue unchanged: its later "off" is then silent, and a
+   * new strike is still reported as an onset.
+   */
+  private releaseDecayed(events: NoteEvent[], time: number) {
+    if (this.releaseRatio === 0 && this.keyRatio === 0) return;
+    const level = this.hopLevels[STRIKE_HOPS - 1];
+    const hopS = AMT_HOP / AMT_SAMPLE_RATE;
+    // the level is of the newest audio, AMT_DELAY_HOPS ahead of `time`; date the release when the
+    // level dropped: AMT_RELEASE_HOPS hops before the newest audio
+    const dropped = time + (AMT_DELAY_HOPS - AMT_RELEASE_HOPS) * hopS;
+    const floor = this.noiseFloor * AMT_NOISE_MARGIN;
+    for (const [k, strike] of this.active) {
+      let keyQuiet = this.keyAge[k]++ >= KEY_SETTLE_HOPS && this.keyBins[k].length > 0;
+      for (let h = 0; keyQuiet && h < this.keyBins[k].length / 2; h++) {
+        const ring = this.keyEnergy.subarray((k * KEY_HARMONICS + h) * KEY_WINDOW, (k * KEY_HARMONICS + h + 1) * KEY_WINDOW);
+        let peak = 0;
+        for (const v of ring) peak = Math.max(peak, v);
+        keyQuiet = ring[this.hops % KEY_WINDOW] < peak * this.keyRatio;
+      }
+      const levelQuiet = this.releaseRatio > 0 && level < Math.max(strike * this.releaseRatio, floor);
+      this.quietHops[k] = keyQuiet || levelQuiet ? this.quietHops[k] + 1 : 0;
+      if (this.quietHops[k] >= AMT_RELEASE_HOPS) {
+        events.push({ type: "off", pitch: k + 21, time: dropped });
+        this.active.delete(k);
+      }
+    }
   }
 }
