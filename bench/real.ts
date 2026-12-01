@@ -1,4 +1,4 @@
-// Real-piano rendering for the wait-mode benchmark (samples: bench/fetch-fixtures.mjs).
+// Real-piano rendering for the benchmarks (samples: bench/fetch-fixtures.mjs).
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';

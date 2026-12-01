@@ -32,4 +32,5 @@ Read README.md first. The sections an app integrator needs are under "Realtime m
 - **onnxruntime-web threads re-run the worker's script** (`em-pthread`). Guard `self.onmessage` with `isOrtThread()`.
 - **Pages caches `index.html` for about 10 minutes.** Test a fresh deploy with `?v=<sha>`.
 - **The silence gate is peak-to-peak over 320 ms,** not RMS. A low `gateThreshold` (e.g. 0.005) means the gate never closes in a real room.
+- **The model's hit rate depends on input level,** not just signal-to-noise ratio. The automatic gain in `realtime.ts` handles it; run `npm run bench:hitrate` (with `SEEDS=2` for the held-out set) after touching the gain or the state decision.
 - **The model alone holds some notes for seconds.** The release rule in `realtime.ts` ends them. Run `npm run bench:release` after touching it, and update the table in README.md.

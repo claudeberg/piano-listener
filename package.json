@@ -30,7 +30,8 @@
     "site:build": "vite build --config site/vite.config.ts",
     "site:preview": "vite preview --config site/vite.config.ts",
     "fixtures": "node bench/fetch-fixtures.mjs",
-    "bench:release": "tsx bench/release.mts"
+    "bench:release": "tsx bench/release.mts",
+    "bench:hitrate": "tsx bench/hitrate.mts"
   },
   "license": "MIT",
   "dependencies": {

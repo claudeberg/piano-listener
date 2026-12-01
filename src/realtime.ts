@@ -61,6 +61,23 @@ const KEY_SETTLE_HOPS = 6;
 const FLOOR_RISE_PER_HOP = 10 ** (1 / 20 * (512 / 16000));
 /** Hops of input level kept to find a note's strike level (the onset is reported 5 hops late). */
 const STRIKE_HOPS = 8;
+/**
+ * Automatic gain target: the recent input peak-to-peak brought to 0.5. Chosen with
+ * bench/hitrate.mts (seed 1; louder adds false notes, e.g. F1 92.1 -> 89.7 % at 4x the level).
+ */
+export const AMT_AGC_TARGET_PP = 0.5;
+/** Gain range: at most +36 dB, at least -12 dB. */
+export const AMT_AGC_MAX_GAIN = 64;
+const AGC_MIN_GAIN = 0.25;
+/** The level estimate falls by this many dB per second after a peak (attack is instant). */
+const AGC_DECAY_DB_PER_S = 1;
+/** The gain never lifts the noise floor (peak-to-peak per hop) above this. */
+const AGC_NOISE_CEILING_PP = 0.02;
+const AGC_DECAY_PER_HOP = 10 ** ((-AGC_DECAY_DB_PER_S / 20) * (512 / 16000));
+/** online_amt's weight of onset/re-onset probabilities in the state decision. */
+export const AMT_ONSET_WEIGHT_REFERENCE = 2;
+/** Default weight (see RealtimeOptions.onsetWeight). */
+export const AMT_ONSET_WEIGHT = AMT_ONSET_WEIGHT_REFERENCE;
 /** Hops between the end of the audio a step consumed and the centre of the frame it describes. */
 export const AMT_DELAY_HOPS = 5;
 
@@ -97,6 +114,20 @@ export interface RealtimeOptions {
    * ends them, as in online_amt.
    */
   releaseDb?: number;
+  /**
+   * Weight of the onset and re-onset probabilities against the other states when choosing a key's
+   * state (argmax). online_amt uses 2 (AMT_ONSET_WEIGHT_REFERENCE); higher finds more onsets.
+   */
+  onsetWeight?: number;
+  /**
+   * Automatic gain before the model's log-mel spectrum (not in online_amt; default on). The model
+   * misses notes in quiet input, mostly high notes in chords: at equal signal-to-noise ratio, onset
+   * recall was 85 % at peak 0.125 and 89 % at 0.5 (bench/hitrate.mts). The gain brings
+   * the recent peak-to-peak to AMT_AGC_TARGET_PP; it does not change what the silence gate or the
+   * release rule see (the gate still pauses the model on input below gateThreshold). `stream.gain`
+   * is the current gain. false = online_amt's behaviour.
+   */
+  autoGain?: boolean;
   /** Per-key release: the drop in dB (see AMT_KEY_RELEASE_DB). Default AMT_KEY_RELEASE_DB; Infinity turns it off. */
   keyReleaseDb?: number;
 }
@@ -172,6 +203,12 @@ export class RealtimeStream {
   private readonly quietHops = new Int32Array(N_KEYS);
   private readonly releaseRatio: number;
   private readonly keyRatio: number;
+  private readonly onsetWeight: number;
+  private readonly autoGain: boolean;
+  /** decaying peak (peak-to-peak per hop) of the input, for the automatic gain */
+  private agcLevel = 0;
+  /** gain applied to the spectrum before the mel log (see AMT_AGC_TARGET_PP) */
+  gain = 1;
   /** per key: [lo, hi) FFT bin ranges of its harmonics (KEY_HARMONICS of them, or fewer near Nyquist), flattened as lo0,hi0,lo1,hi1,... */
   private readonly keyBins: Int32Array[];
   /** per key and harmonic: energy over the last KEY_WINDOW hops (ring, [(key * KEY_HARMONICS + h) * KEY_WINDOW + hop % KEY_WINDOW]) */
@@ -202,6 +239,8 @@ export class RealtimeStream {
     this.gatePatience = opts.gatePatience ?? AMT_GATE_PATIENCE;
     this.releaseRatio = 10 ** (-(opts.releaseDb ?? AMT_RELEASE_DB) / 20);
     this.keyRatio = 10 ** (-(opts.keyReleaseDb ?? AMT_KEY_RELEASE_DB) / 10); // energy: power ratio
+    this.onsetWeight = opts.onsetWeight ?? AMT_ONSET_WEIGHT;
+    this.autoGain = opts.autoGain ?? true;
     const binHz = AMT_SAMPLE_RATE / WIN;
     const nb = WIN / 2 + 1;
     this.keyBins = Array.from({ length: N_KEYS }, (_, k) => {
@@ -267,6 +306,15 @@ export class RealtimeStream {
     this.hopLevels[STRIKE_HOPS - 1] = hmx - hmn;
     // from 1e-6 up, so a floor of exact digital silence can still rise when noise starts
     this.noiseFloor = Math.min(hmx - hmn, Math.max(this.noiseFloor, 1e-6) * FLOOR_RISE_PER_HOP);
+    if (this.autoGain) {
+      this.agcLevel = Math.max(hmx - hmn, this.agcLevel * AGC_DECAY_PER_HOP);
+      this.gain = Math.min(
+        AMT_AGC_TARGET_PP / Math.max(this.agcLevel, 1e-9),
+        AMT_AGC_MAX_GAIN,
+        Math.max(1, AGC_NOISE_CEILING_PP / Math.max(this.noiseFloor, 1e-9)), // limits boosting only
+      );
+      this.gain = Math.max(this.gain, AGC_MIN_GAIN);
+    }
     const time = (this.hops + 1 - AMT_DELAY_HOPS) * (AMT_HOP / AMT_SAMPLE_RATE);
     this.hops++;
 
@@ -299,7 +347,7 @@ export class RealtimeStream {
       let s = 0;
       const row = m * nb;
       for (let k = 0; k < nb; k++) s += mb[row + k] * this.mag[k];
-      mel[base + m] = Math.log(Math.max(s, 1e-5));
+      mel[base + m] = Math.log(Math.max(s * this.gain, 1e-5));
     }
 
     const out = await this.session.run({
@@ -312,10 +360,10 @@ export class RealtimeStream {
     this.c = out.c_out;
     const p = out.probs.data as Float32Array; // [88,5]
     for (let k = 0; k < N_KEYS; k++) {
-      // onset/re-onset x2, then argmax (first maximum wins, like torch.argmax)
+      // onset/re-onset weighted (x2 in online_amt), then argmax (first maximum wins, like torch.argmax)
       let best = 0, bv = p[k * N_STATES];
       for (let s = 1; s < N_STATES; s++) {
-        const v = s >= 3 ? 2 * p[k * N_STATES + s] : p[k * N_STATES + s];
+        const v = s >= 3 ? this.onsetWeight * p[k * N_STATES + s] : p[k * N_STATES + s];
         if (v > bv) {
           bv = v;
           best = s;
