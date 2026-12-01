@@ -1,12 +1,18 @@
 import type { NoteEvent, Transcription } from "../../src/index.js";
-import type { WaitDetectorKind } from "../../src/wait/detectors.js";
-import type { Hand } from "../../src/wait/music/score.js";
+
+/** Live note finders: the realtime model, or the piano learner's NMF detector (improved / original). */
+export type LiveMethod = "amt" | "nmf" | "nmf-original";
+export const LIVE_METHODS: Record<LiveMethod, string> = {
+  amt: "Neural realtime model (online_amt)",
+  "nmf-original": "Piano learner's NMF",
+  nmf: "Piano learner's NMF + bass mask (tablet speakers)",
+};
 
 /** main -> live worker */
 export type ToLive =
   | { type: "load"; modelBase: string }
   /** `port` delivers Float32Array mono blocks at `sampleRate` from the capture worklet */
-  | { type: "start"; sampleRate: number; port: MessagePort }
+  | { type: "start"; method: LiveMethod; sampleRate: number; port: MessagePort }
   | { type: "stop" };
 
 /** live worker -> main */
@@ -16,14 +22,13 @@ export type FromLive =
   | {
       type: "update";
       events: NoteEvent[];
-      /** 88 key states after the latest hop */
-      states: Int8Array;
+      /** realtime model only: silence gate closed */
       gated: boolean;
       /** seconds of audio covered by processed hops */
       processed: number;
       /** seconds of audio received but not yet processed (compute backlog) */
       backlog: number;
-      /** model step time, ms: running mean and max over the last second */
+      /** compute time per audio block, ms: running mean and max over the last second */
       stepMs: number;
       stepMaxMs: number;
     }
@@ -39,28 +44,4 @@ export type FromOffline =
   | { type: "loading"; loaded: number; total: number | undefined }
   | { type: "progress"; done: number; total: number }
   | { type: "result"; transcription: Transcription; midi: Uint8Array<ArrayBuffer>; seconds: number }
-  | { type: "error"; message: string };
-
-/** main -> practice worker */
-export type ToPractice =
-  | { type: "start"; songId: string; hands: Hand[]; detector: WaitDetectorKind; modelBase: string; sampleRate: number; port: MessagePort }
-  | { type: "stop" };
-
-/** practice worker -> main */
-export type FromPractice =
-  | { type: "loading"; loaded: number; total: number | undefined }
-  | { type: "ready" }
-  | {
-      type: "state";
-      position: number;
-      total: number;
-      /** keys the current step still waits for */
-      remaining: number[];
-      mistakes: number;
-      finished: boolean;
-      /** notes judged since the last state: credited (right) or counted as mistakes (wrong) */
-      moves: { midi: number; right: boolean; delayMs: number }[];
-      /** detector state, e.g. "bass masked" */
-      detector?: string;
-    }
   | { type: "error"; message: string };

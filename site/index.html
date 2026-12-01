@@ -17,25 +17,23 @@
     </header>
 
     <main>
-      <section aria-labelledby="mic-h" class="mic">
-        <h2 id="mic-h" class="sr-only">Microphone</h2>
+      <section aria-labelledby="live-h">
+        <h2 id="live-h">Live</h2>
+        <p class="hint">
+          Play a piano near the microphone. Two note finders: Kwon, Jeong &amp; Nam's autoregressive transcriber
+          (<a href="https://github.com/jdasam/online_amt">online_amt</a>; notes about 0.2 s after you play them), and the
+          piano learner's NMF detector (spectral templates, no neural network), as it is in the app, and with an optional bass mask for tablet speakers.
+        </p>
         <div class="input-row">
           <label for="gain">Mic sensitivity <output id="gain-value" for="gain">+0 dB</output></label>
           <input id="gain" type="range" min="0" max="40" step="1" value="0" />
-          <div class="meter" title="Input level after sensitivity; the tick is where the realtime model starts listening">
+          <div class="meter" title="Input level after sensitivity; the tick is where the realtime model starts listening (its silence gate)">
             <div id="level"></div>
             <div id="gate-tick"></div>
           </div>
         </div>
-      </section>
-
-      <section aria-labelledby="live-h">
-        <h2 id="live-h">Live</h2>
-        <p class="hint">
-          Play a piano near the microphone. Notes are reported about 0.2 s after you play them. Model: Kwon, Jeong &amp;
-          Nam's autoregressive transcriber (<a href="https://github.com/jdasam/online_amt">online_amt</a>).
-        </p>
         <div class="controls">
+          <select id="method" aria-label="Note finder"></select>
           <button id="listen" type="button" class="primary">● Listen</button>
           <span class="sep">or try an example (played to you and fed straight to the model, not through the microphone):</span>
           <button class="example" type="button" data-example="bach">Bach, Prelude in C</button>
@@ -51,28 +49,6 @@
           <span class="sw ok"></span> detected, start matches the score <span class="sw bad"></span> detected, not in the score
           <span class="sw gt"></span> in the score (outline). A detected bar longer than its outline is a note held too long.
         </p>
-      </section>
-
-      <section aria-labelledby="practice-h">
-        <h2 id="practice-h">Practice a song</h2>
-        <p class="hint">
-          The piano learner's wait mode: the song waits until the orange keys are played on a real piano (or a
-          tablet's piano app) heard through the microphone. Compare the note detectors on your own setup.
-        </p>
-        <div class="controls">
-          <select id="practice-song" aria-label="Song"></select>
-          <select id="practice-hands" aria-label="Hands">
-            <option value="R">Right hand</option>
-            <option value="L">Left hand</option>
-            <option value="LR">Both hands</option>
-          </select>
-          <select id="practice-detector" aria-label="Note detector"></select>
-          <button id="practice-start" type="button" class="primary">● Start</button>
-        </div>
-        <p id="practice-status" class="status" aria-live="polite"></p>
-        <progress id="practice-progress" hidden></progress>
-        <canvas id="practice-keyboard" class="keyboard"></canvas>
-        <p id="practice-last" class="stats"></p>
       </section>
 
       <section aria-labelledby="file-h">

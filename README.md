@@ -13,7 +13,7 @@ Polyphonic piano transcription in TypeScript for the browser and Node, on **onnx
 
 Neither model has a polyphony limit: both decode each of the 88 keys independently.
 
-**Demo site:** https://claudeberg.github.io/piano-listener/ (`site/`, deployed by `.github/workflows/deploy.yml`). It offers live listening (microphone, or example clips played through the speakers, scored against their notes) a "Practice a song" wait mode (the piano learner's songs; the song waits for the shown keys) to compare the wait-mode note detectors on a real setup, and accurate offline transcription of files with MIDI download.
+**Demo site:** https://claudeberg.github.io/piano-listener/ (`site/`, deployed by `.github/workflows/deploy.yml`). It offers live listening (microphone, or example clips played through the speakers, scored against their notes) with a choice of note finder (the realtime model or the piano learner's NMF detector), and accurate offline transcription of files with MIDI download.
 
 **Binary files are stored in Git LFS** (`.gitattributes`); run `git lfs install` before cloning.
 
@@ -50,7 +50,7 @@ Event `time` is latency-compensated: it is when the key was played on the stream
 
     Release-rule offs are dated when the level dropped. The model's states are untouched, so its own later "off" is silent and a new strike is still reported. Pass `releaseDb: Infinity, keyReleaseDb: Infinity` for online_amt's behaviour.
   - **The silence gate:** see below.
-- **Wait-mode (onset-only) consumers can ignore offs.** Sustained notes do not block anything there.
+- **Consumers that only need note starts can ignore offs.**
 
 ### The silence gate: what it measures
 
@@ -66,7 +66,7 @@ Event `time` is latency-compensated: it is when the key was played on the stream
 - **`numThreads: 1` is right here.** One step is a few small matrix products, and WASM threads only add synchronisation.
 - **Bundling onnxruntime-web into a worker:** its threads start as `em-pthread` workers of the *same* script. Guard the worker's `self.onmessage` with `isOrtThread()` (`site/src/worker-guard.ts`), or multi-threaded inference hangs.
 - **Model files:** `amt-step.onnx` (53.7 MB) and `amt-mel-basis.f32` are loaded by `fetchRealtimeAssets(base)`, with optional `onProgress(loaded, total)`. `total` is undefined when the server compresses the response.
-- **Copies elsewhere:** claudeberg/piano-trainer vendors `src/realtime.ts`, `src/fft.ts` and `src/resample.ts` unchanged (see its `src/audio/neural/SOURCE.md`), and loads the model files from this repo's Pages site. Its copy does not update itself; keep changes to those files backwards compatible.
+- **Using it from another repo:** add this repo as a git submodule or subtree and import by path. The model files can be loaded from this repo's Pages site.
 
 Note ends, measured with `npm run bench:release`:
 - **Renders:** real-piano renders (Salamander samples; key release = an 80 ms damper) of melody, chords, notes released under held notes, soft playing and staccato.
@@ -84,27 +84,28 @@ On the example clips the rule leaves onset F1 unchanged (Bach 0.991, chords 0.78
 
 Verification: `test/realtime.test.ts` checks per-hop states against `tools/online_amt_ref.py`, and all 933 hops × 88 keys of the chord fixture are identical. It also checks that arbitrary input chunking gives identical events. `tools/online_amt_ref.py` is a line-by-line re-implementation of the authors' streaming code, not their code itself: it loads only the weights, through PyTorch's safe loader. The checkpoint differs from the paper's best configuration (LSTM 512 instead of 768), so the paper's 0.9467 MAESTRO onset F1 does not transfer directly. The F1 figures above are my own measurements.
 
-## Wait mode and the NMF detectors (`src/wait`, `src/nmf`)
+## NMF note finder (`src/nmf`)
 
-These are the piano learner's practice logic and its NMF note detector (from claudeberg/piano-trainer), with the improvements measured in `bench/README.md`. They are source modules: **not in the package's `exports`**. Import them by path, or copy them.
+The piano learner's (claudeberg/piano-trainer) note finder: a log-frequency spectrum (22050 Hz, FFT 2048, hop 512), spectral-flux onsets, and NMF gains over per-key spectral templates (`templates.json`). It runs without a neural network. These are only the note-finding modules; the app's practice logic stays in the app. They are source modules, **not in the package's `exports`**: use this repo as a git submodule or subtree and import by path.
 
-- **`src/wait/practice.ts` (`PracticeSession`):** steps of a score. `play(midi)` returns `partial | step | done | repeat | wrong | missed | ignored`; `remaining` is the keys the current step still needs.
-- **`src/wait/waitDriver.ts` (`WaitDriver`):** turns detected onsets into `play()` calls. `candidates()` is the keys worth listening for (recent and next steps, plus likely mistakes). Pass the NMF detector's `learn` so templates adapt to the instrument.
-- **`src/wait/detectors.ts` (`createWaitDetector(kind, sampleRate, deps)`):** one interface for the three detectors:
-  - `"nmf"`: improved;
-  - `"nmf-original"`: the learner's method unchanged;
-  - `"amt"`: the realtime model's onsets. Pass `deps.realtime`, a `RealtimeTranscriber`.
-- **`driverOptions(kind)`:** gives the matching `WaitDriver` options.
+- **`Listener` (`listener.ts`):** `push(samples, candidates, onFrame)` takes 22050 Hz audio and the keys to look for (a score's next notes, or all 88) and reports onsets `{ midi, t, gain, fallback? }`. `listener.detector.learn(...)` adapts templates to the instrument.
+- **`LiveTranscriber` (`liveTranscriber.ts`):** score-free transcription over all 88 keys. `push(samples)` / `flush()` return `{ type: "on" | "off", midi, t, velocity? }`.
+- **Changes from the learner's version:**
+  - an opt-in missing-bass mask (`{ bassMask: true }`): while the input has no bass, as with a tablet speaker, it listens only above 250 Hz;
+  - `NoteDetector.bassMissing`.
 
-```ts
-const session = new PracticeSession(buildSteps(song.events, new Set(["R"])), { ignoreOctave: false });
-const det = createWaitDetector("nmf", sampleRate);
-const driver = new WaitDriver(session, det.learn, driverOptions("nmf"));
-// per audio block (mono, at sampleRate):
-const moves = driver.feed(await det.push(block, () => driver.candidates()), det.time);
-```
+  The defaults behave exactly like the learner's detector.
 
-`site/src/practice-worker.ts` is the complete browser version. `npm run bench` runs the 24 wait-mode scenarios (`npm run fixtures` first). Known weak spot: both hands through a small speaker; the NMF bass templates don't match a speaker's missing low end.
+Note-start F1 (±50 ms) on the demo's example clips, measured with `LiveTranscriber`. "Speaker" means a simulated small speaker (high-pass 300 Hz, low-pass 7 kHz), a 0.5 s room, −12 dBFS peak and −60 dBFS room noise:
+
+| | NMF (learner's) | NMF + bass mask | neural realtime |
+|---|---|---|---|
+| Bach, direct | 0.800 | 0.800 | 0.991 |
+| Bach, speaker | 0.954 | 0.939 | 0.970 |
+| 6–10-note chords, direct | 0.320 | 0.320 | 0.785 |
+| 6–10-note chords, speaker | 0.317 | 0.329 | 0.677 |
+
+The bass mask's effect is mixed in score-free use. It was designed for score-informed use, where only a few keys are candidates, and is not measured here in that use.
 
 ## Offline model (Transkun 2.0)
 
@@ -193,7 +194,9 @@ src/resample.ts    sinc resampler
 src/node.ts        model loading from disk + WAV reader (PCM 8/16/24/32, float 32/64)
 models/            transkun-backbone.onnx (52.7 MB), transkun-scorer.onnx, transkun-heads.onnx, windows.f32, params.json,
                    amt-step.onnx (53.7 MB), amt-mel-basis.f32  (all in Git LFS)
-site/              demo site (Vite): live transcription, practice (wait mode), file transcription
+src/nmf/           the piano learner's NMF note finder (spectrum, NMF, onset detector, live transcriber)
+site/              demo site (Vite): live transcription (realtime model or NMF), file transcription
+bench/             note-end benchmark for the realtime model (real.ts renders Salamander samples)
 tools/             export.py (PyPI weights → ONNX), parity.py, run_ref.py, compare.py, eval.py, make_stress.py
 test/              unit tests + end-to-end regression against the PyTorch output
 ```

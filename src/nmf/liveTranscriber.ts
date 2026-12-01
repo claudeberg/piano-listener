@@ -71,8 +71,12 @@ export class LiveTranscriber {
   private sounding = new Map<number, { from: number; peak: number; h: number }>();
   private noiseH = 0;
 
-  constructor(private readonly dict: NoteDictionary = new NoteDictionary()) {
-    this.listener = new Listener(dict, false); // no noise-share rule: see MAX_NOISE_SHARE
+  /**
+   * `bassMask` (off by default, as in the piano learner): listen above 250 Hz while the input has
+   * no bass (e.g. a tablet speaker); see NoteDetector. Mixed results here, see README.md.
+   */
+  constructor(private readonly dict: NoteDictionary = new NoteDictionary(), opts: { bassMask?: boolean } = {}) {
+    this.listener = new Listener(dict, false, opts); // no noise-share rule: see MAX_NOISE_SHARE
   }
 
   /** Seconds of audio received. */

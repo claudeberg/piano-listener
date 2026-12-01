@@ -3,7 +3,6 @@ import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { nameToMidi } from '../src/wait/music/notes.js';
 
 export const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), 'fixtures');
 export const haveFixtures = existsSync(join(FIXTURES, 'salamander', 'C4.mp3'));
@@ -33,7 +32,7 @@ export class SalamanderPiano {
     for (let o = 1; o <= 7; o++) names.push(`C${o}`, `Ds${o}`, `Fs${o}`, `A${o}`);
     names.push('C8');
     for (const n of names) {
-      const midi = nameToMidi(n.replace('s', '#'));
+      const midi = noteMidi(n.replace('s', '#'));
       // Peak-normalise each sample so gain means the same across the range.
       const s = decode(join(FIXTURES, 'salamander', `${n}.mp3`), sampleRate);
       let peak = 0;
@@ -74,4 +73,12 @@ export class SalamanderPiano {
     }
     return out;
   }
+}
+
+/** "C4" / "F#2" / "Bb3" -> MIDI number (C4 = 60). */
+function noteMidi(name: string): number {
+  const m = /^([A-G])([#b]?)(-?\d)$/.exec(name);
+  if (!m) throw new Error(`bad note name ${name}`);
+  const pc = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 }[m[1] as "C"];
+  return 12 * (Number(m[3]) + 1) + pc + (m[2] === "#" ? 1 : m[2] === "b" ? -1 : 0);
 }

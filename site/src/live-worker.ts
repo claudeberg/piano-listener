@@ -1,17 +1,24 @@
 /// <reference lib="webworker" />
-import { RealtimeTranscriber, fetchRealtimeAssets, type RealtimeStream, type NoteEvent } from "../../src/index.js";
+// Live note finding off the main thread: capture-worklet audio -> the realtime model or the piano
+// learner's NMF detector -> note events.
+import { RealtimeTranscriber, StreamResampler, fetchRealtimeAssets, type NoteEvent } from "../../src/index.js";
+import { LiveTranscriber } from "../../src/nmf/liveTranscriber.js";
+import { SAMPLE_RATE as NMF_RATE } from "../../src/nmf/spectrum.js";
 import { isOrtThread } from "./worker-guard.js";
-import type { FromLive, ToLive } from "./protocol.js";
+import type { FromLive, LiveMethod, ToLive } from "./protocol.js";
 
 const post = (m: FromLive) => self.postMessage(m);
 let transcriber: Promise<RealtimeTranscriber> | null = null;
-let stream: RealtimeStream | null = null;
 let port: MessagePort | null = null;
-let received = 0; // samples at the stream rate
-let rate = 48000;
-let stepTimes: number[] = []; // per push: mean compute ms per hop
-let lastHops = 0;
-let lastCompute = 0;
+let run = 0; // incremented per start/stop, so blocks of a stopped run are ignored
+
+/** One note finder fed blocks at the capture rate. */
+interface Finder {
+  push(block: Float32Array): Promise<NoteEvent[]>;
+  /** seconds of audio processed */
+  processed(): number;
+  gated(): boolean;
+}
 
 function load(modelBase: string) {
   transcriber ??= fetchRealtimeAssets(modelBase, {
@@ -20,7 +27,56 @@ function load(modelBase: string) {
     // One step is a few small matrix products; WASM threads add sync overhead without helping here.
     RealtimeTranscriber.create(a, { numThreads: 1 }),
   );
+  transcriber.catch(() => (transcriber = null));
   return transcriber;
+}
+
+async function finder(method: LiveMethod, sampleRate: number): Promise<Finder> {
+  if (method === "amt") {
+    const tr = await (transcriber ?? Promise.reject(new Error("model not loaded")));
+    const s = tr.stream(sampleRate);
+    return { push: (b) => s.push(b), processed: () => (s.hops * 512) / 16000, gated: () => s.gated };
+  }
+  const lt = new LiveTranscriber(undefined, { bassMask: method === "nmf" });
+  const rs = new StreamResampler(sampleRate, NMF_RATE);
+  return {
+    push: async (b) => lt.push(rs.push(b)).map((e) => ({ type: e.type, pitch: e.midi, time: e.t })),
+    processed: () => lt.time,
+    gated: () => false,
+  };
+}
+
+async function start(m: Extract<ToLive, { type: "start" }>) {
+  const id = ++run;
+  port?.close();
+  const f = await finder(m.method, m.sampleRate);
+  if (id !== run) return;
+  let received = 0; // samples at the capture rate
+  const blockMs: number[] = []; // compute ms per block, last ~second
+  let chain = Promise.resolve();
+  port = m.port;
+  port.onmessage = (e: MessageEvent<Float32Array>) => {
+    received += e.data.length;
+    chain = chain
+      .then(async () => {
+        if (id !== run) return;
+        const t0 = performance.now();
+        const events = await f.push(e.data);
+        blockMs.push(performance.now() - t0);
+        if (blockMs.length > 125) blockMs.shift(); // 125 blocks of 384 samples at 48 kHz = 1 s
+        const processed = f.processed();
+        post({
+          type: "update",
+          events,
+          gated: f.gated(),
+          processed,
+          backlog: Math.max(0, received / m.sampleRate - processed),
+          stepMs: blockMs.reduce((a, b) => a + b, 0) / blockMs.length,
+          stepMaxMs: Math.max(...blockMs),
+        });
+      })
+      .catch((err: unknown) => post({ type: "error", message: err instanceof Error ? err.message : String(err) }));
+  };
 }
 
 if (!isOrtThread()) self.onmessage = async (ev: MessageEvent<ToLive>) => {
@@ -30,41 +86,9 @@ if (!isOrtThread()) self.onmessage = async (ev: MessageEvent<ToLive>) => {
       await load(m.modelBase);
       post({ type: "ready" });
     } else if (m.type === "start") {
-      const tr = await (transcriber ?? Promise.reject(new Error("model not loaded")));
-      port?.close();
-      stream = tr.stream(m.sampleRate);
-      const s = stream;
-      rate = m.sampleRate;
-      received = 0;
-      stepTimes = [];
-      lastHops = 0;
-      lastCompute = 0;
-      port = m.port;
-      port.onmessage = (e: MessageEvent<Float32Array>) => {
-        if (stream !== s) return;
-        received += e.data.length;
-        s.push(e.data).then((events: NoteEvent[]) => {
-          const nh = s.hops - lastHops;
-          if (nh > 0) stepTimes.push((s.computeMs - lastCompute) / nh);
-          lastHops = s.hops;
-          lastCompute = s.computeMs;
-          if (stepTimes.length > 31) stepTimes.shift(); // ~1 s of hops
-          if (nh === 0 && events.length === 0) return;
-          const processed = (s.hops * 512) / 16000;
-          post({
-            type: "update",
-            events,
-            states: s.states.slice(),
-            gated: s.gated,
-            processed,
-            backlog: Math.max(0, received / rate - processed),
-            stepMs: stepTimes.reduce((a, b) => a + b, 0) / Math.max(1, stepTimes.length),
-            stepMaxMs: Math.max(0, ...stepTimes),
-          });
-        }, (err: unknown) => post({ type: "error", message: err instanceof Error ? err.message : String(err) }));
-      };
+      await start(m);
     } else if (m.type === "stop") {
-      stream = null;
+      run++;
       port?.close();
       port = null;
     }

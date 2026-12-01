@@ -104,12 +104,6 @@ export interface NoteOnset {
    * no strike that was not also found by flux.
    */
   fallback?: boolean;
-  /**
-   * Level rise at the onset, dB: the loudest analysis window up to WINDOW_AFTER frames after it
-   * minus the quietest of the PRE_RISE_FRAMES frames before it. A strike raises the level; a
-   * flux "onset" from a fluctuating reverb tail barely does (see bench/waitmode.mts).
-   */
-  riseDb?: number;
 }
 
 export interface FrameResult {
@@ -118,18 +112,18 @@ export interface FrameResult {
   loud: boolean;
 }
 
-interface OnsetWindow { frame: number; t: number; end: number; best: Map<number, number>; noise: number; levelDb: number; baseDb: number }
+interface OnsetWindow { frame: number; t: number; end: number; best: Map<number, number>; noise: number; levelDb: number }
 
-/** Frames before an onset whose quietest level is the baseline for riseDb. */
-const PRE_RISE_FRAMES = 3;
+/** Frames before an onset kept as the baseline of the missing-bass check. */
+const PRE_ONSET_FRAMES = 3;
 
 /**
  * Missing-bass detection (a small speaker, e.g. a tablet playing the piano): a speaker that
  * removes most energy below a few hundred Hz leaves bass notes with only their upper partials,
  * which the full-range templates then credit to notes an octave or a twelfth up. Measured per
  * strike: the increase of spectral magnitude below BASS_HZ relative to the increase above it
- * (low share), on Twinkle rendered from the Salamander piano, directly and through
- * bench/listen.room.helpers speaker() + room():
+ * (low share), on Twinkle rendered from the Salamander piano, directly and through a simulated
+ * small speaker and room (the wait-mode benchmark, removed after commit a120ece):
  *   real piano, bass strikes   +3.3 dB and up (p5)      speaker, bass strikes   -19 .. -13 dB
  *   real piano, right hand     -14.8 .. -7 dB           speaker, right hand     -43 .. -22 dB
  * A strike (STRIKE_RISE_DB above BASS_HZ) with a low share below MASK_SHARE_DB while a candidate
@@ -167,9 +161,7 @@ export class NoteDetector {
   private lastReported = new Map<number, number>();
   private frame = 0;
   private floor = Infinity;
-  /** Frame levels (dBFS), newest last, for riseDb. */
-  private levels: number[] = [];
-  /** Band energies (dB) below / above BASS_HZ, aligned with `levels`. */
+  /** Band energies (dB) below / above BASS_HZ per frame, newest last. */
   private lowDb: number[] = [];
   private highDb: number[] = [];
   /** Missing-bass state: analyse only bins >= FIRST_LIVE_BIN; bassHeard latches full range. */
@@ -189,14 +181,14 @@ export class NoteDetector {
   constructor(
     readonly dict: NoteDictionary = new NoteDictionary(),
     private readonly rejectNoise = true,
-    /** bassMask: automatic missing-bass detection (see BASS_HZ); on by default, off = piano-trainer's original */
+    /** bassMask: automatic missing-bass detection (see BASS_HZ); off by default = piano-trainer's original */
     private readonly opts: { bassMask?: boolean } = {},
   ) {}
 
   reset(): void {
     this.spectra = []; this.hGain.clear(); this.noiseGain = 0; this.flux = []; this.times = [];
     this.recentGains = []; this.windows = []; this.lastReported.clear(); this.frame = 0; this.floor = Infinity;
-    this.levels = []; this.lowDb = []; this.highDb = [];
+    this.lowDb = []; this.highDb = [];
     this.bassMasked = false; this.bassHeard = false; this.maskedTemplates.clear(); this.maskedNoise = null;
     this.history = [];
   }
@@ -248,12 +240,11 @@ export class NoteDetector {
     for (let b = 0; b < N_BINS; b++) total += spec[b];
     this.floor = Math.min(this.floor * FLOOR_RISE, total);
     this.history.push({ t, spec: Float32Array.from(spec) });
-    this.levels.push(levelDb);
     let lo = 1e-12, hi = 1e-12;
     for (let b = 0; b < N_BINS; b++) if (b < BASS_BIN) lo += spec[b]; else hi += spec[b];
     this.lowDb.push(20 * Math.log10(lo));
     this.highDb.push(20 * Math.log10(hi));
-    if (this.levels.length > ONSET_DELAY + PRE_RISE_FRAMES + 1) { this.levels.shift(); this.lowDb.shift(); this.highDb.shift(); }
+    if (this.lowDb.length > ONSET_DELAY + PRE_ONSET_FRAMES + 1) { this.lowDb.shift(); this.highDb.shift(); }
     while (this.history.length && t - this.history[0].t > HISTORY_S) this.history.shift();
     const loud = total > GATE_OVER_FLOOR * this.floor;
 
@@ -274,11 +265,10 @@ export class NoteDetector {
         const onsetFrame = this.frame - ONSET_DELAY;
         const best = new Map<number, number>();
         for (const g of this.recentGains) for (const [m, v] of g) best.set(m, Math.max(best.get(m) ?? 0, v));
-        // levels holds frames onsetFrame - PRE_RISE_FRAMES .. now; the first PRE_RISE_FRAMES precede the onset
-        const pre = Math.max(1, this.levels.length - ONSET_DELAY - 1);
-        const baseDb = Math.min(...this.levels.slice(0, pre));
+        // lowDb/highDb hold frames onsetFrame - PRE_ONSET_FRAMES .. now; the first PRE_ONSET_FRAMES precede the onset
+        const pre = Math.max(1, this.lowDb.length - ONSET_DELAY - 1);
         this.updateBassMask(pre, candidates);
-        this.windows.push({ frame: onsetFrame, t: this.times[i], end: onsetFrame + WINDOW_AFTER, best, noise: 0, levelDb: -Infinity, baseDb });
+        this.windows.push({ frame: onsetFrame, t: this.times[i], end: onsetFrame + WINDOW_AFTER, best, noise: 0, levelDb: -Infinity });
       }
     }
 
@@ -310,7 +300,7 @@ export class NoteDetector {
       for (const [m, g] of win.best) {
         if (g < MIN_GAIN) continue;
         if (win.frame - (this.lastReported.get(m) ?? -Infinity) < MIN_GAP_FRAMES) continue;
-        onsets.push({ midi: m, t: win.t, gain: g, riseDb: win.levelDb - win.baseDb });
+        onsets.push({ midi: m, t: win.t, gain: g });
         this.lastReported.set(m, win.frame);
       }
     }
@@ -333,7 +323,7 @@ export class NoteDetector {
   /** Missing-bass detection at a confirmed onset (see BASS_HZ); `pre` = frames before the onset in lowDb/highDb. */
   /** Missing-bass detection at a confirmed onset (see BASS_HZ); `pre` = frames before the onset in lowDb/highDb. */
   private updateBassMask(pre: number, candidates: readonly number[]): void {
-    if (this.bassHeard || this.opts.bassMask === false) return;
+    if (this.bassHeard || !this.opts.bassMask) return;
     const lin = (db: number) => 10 ** (db / 20);
     const rise = (h: number[]) => ({
       db: Math.max(...h.slice(pre)) - Math.min(...h.slice(0, pre)),

@@ -1,10 +1,7 @@
 import { AMT_GATE_THRESHOLD, type Transcription } from "../../src/index.js";
 import { LiveSession } from "./live.js";
 import { AudioCapture } from "./audio-capture.js";
-import { PracticeController } from "./practice.js";
-import { WAIT_DETECTORS, type WaitDetectorKind } from "../../src/wait/detectors.js";
-import { SONGS } from "../../src/wait/music/songs.js";
-import type { Hand } from "../../src/wait/music/score.js";
+import { LIVE_METHODS, type LiveMethod } from "./protocol.js";
 import { PianoRoll, type RollNote } from "./roll.js";
 import { Keyboard } from "./keyboard.js";
 import { scoreNotes } from "./evaluate.js";
@@ -24,7 +21,7 @@ function showLoading(bar: HTMLProgressElement, status: HTMLElement, what: string
   status.textContent = `Loading the ${what} model… ${mb(loaded)}${total ? ` of ${mb(total)}` : ""}`;
 }
 
-/** One audio input for the page: live transcription and practice take turns using it. */
+/** The page's audio input (microphone or example clip) for live transcription. */
 const capture = new AudioCapture();
 
 /* ---------------- live ---------------- */
@@ -94,11 +91,19 @@ function setBusy(busy: boolean) {
   listenBtn.classList.toggle("active", mode === "mic");
   listenBtn.textContent = mode === "mic" ? "■ Stop listening" : "● Listen";
   for (const b of exampleBtns) b.disabled = busy;
+  methodSelect.disabled = busy;
   stopBtn.disabled = !busy;
 }
 
+const methodSelect = $<HTMLSelectElement>("method");
+for (const [m, label] of Object.entries(LIVE_METHODS)) methodSelect.add(new Option(label, m));
+const method = () => methodSelect.value as LiveMethod;
+/** The listening threshold tick belongs to the realtime model's silence gate. */
+const showGateTick = () => ($<HTMLDivElement>("gate-tick").hidden = method() !== "amt");
+methodSelect.onchange = showGateTick;
+showGateTick();
+
 async function start(kind: "mic" | "bach" | "chords") {
-  practice.stop();
   liveLegend.hidden = true;
   groundTruth = [];
   try {
@@ -106,7 +111,7 @@ async function start(kind: "mic" | "bach" | "chords") {
       mode = "mic";
       setBusy(true);
       liveStatus.textContent = "Starting microphone…";
-      await live.startMicrophone();
+      await live.startMicrophone(method());
       liveProgress.hidden = true;
       liveStatus.textContent = "Listening. Play something.";
     } else {
@@ -118,8 +123,8 @@ async function start(kind: "mic" | "bach" | "chords") {
         fetch(`./examples/${kind}.gt.json`).then((r) => r.json() as Promise<RollNote[]>),
       ]);
       const buffer = await capture.decode(audio);
-      const offset = await live.startClip(buffer, () => {
-        // let the last hops through: 160 ms model delay + one 32 ms hop + compute backlog
+      const offset = await live.startClip(method(), buffer, () => {
+        // let the last decisions through: 160 ms model delay + one 32 ms hop + compute backlog
         setTimeout(() => {
           if (mode === "clip") finish();
         }, 600);
@@ -165,9 +170,12 @@ function frame() {
   keyboard.draw(new Map([...live.held].map((p) => [p, HELD])));
   if (lastUpdate) {
     const u = lastUpdate;
-    // reported delay = model delay (5 hops = 160 ms) + time to fill a hop (0-32 ms) + compute
+    // realtime model: reported delay = model delay (5 hops = 160 ms) + time to fill a hop (0-32 ms) + compute
     liveStats.textContent =
-      `Delay ≈ 160 ms model + ≤ 32 ms hop + ${u.stepMs.toFixed(1)} ms compute (max ${u.stepMaxMs.toFixed(1)})` +
+      (method() === "amt"
+        ? `Delay ≈ 160 ms model + ≤ 32 ms hop + compute`
+        : `NMF delay not measured; compute`) +
+      ` ${u.stepMs.toFixed(1)} ms per audio block (max ${u.stepMaxMs.toFixed(1)})` +
       (u.backlog > 0.1 ? ` · falling behind by ${u.backlog.toFixed(1)} s` : "") +
       (u.gated
         ? mode === "mic"
@@ -200,43 +208,6 @@ for (const b of exampleBtns) b.onclick = () => start(b.dataset.example as "bach"
 sizeLive();
 keyboard.draw(new Map());
 
-/* ---------------- practice ---------------- */
-
-const songSelect = $<HTMLSelectElement>("practice-song");
-const handsSelect = $<HTMLSelectElement>("practice-hands");
-const detectorSelect = $<HTMLSelectElement>("practice-detector");
-const practiceBtn = $<HTMLButtonElement>("practice-start");
-for (const s of SONGS) songSelect.add(new Option(s.title, s.id));
-for (const [kind, label] of Object.entries(WAIT_DETECTORS)) detectorSelect.add(new Option(label, kind));
-const practice = new PracticeController(
-  {
-    status: $("practice-status"),
-    progress: $<HTMLProgressElement>("practice-progress"),
-    last: $("practice-last"),
-    keyboard: $<HTMLCanvasElement>("practice-keyboard"),
-  },
-  capture,
-  modelBase,
-);
-const practiceSettings = [songSelect, handsSelect, detectorSelect];
-function setPracticing(on: boolean) {
-  practiceBtn.textContent = on ? "■ Stop" : "● Start";
-  practiceBtn.classList.toggle("active", on);
-  for (const el of practiceSettings) el.disabled = on;
-}
-practice.onStopped = () => setPracticing(false);
-practiceBtn.onclick = async () => {
-  if (practice.running) return practice.stop();
-  if (mode !== "idle") finish();
-  setPracticing(true);
-  try {
-    await practice.start(songSelect.value, [...handsSelect.value] as Hand[], detectorSelect.value as WaitDetectorKind);
-  } catch (e) {
-    $("practice-status").textContent = `Error: ${e instanceof Error ? e.message : e}`;
-    setPracticing(false);
-  }
-};
-addEventListener("resize", () => practice.fit());
 
 /* ---------------- file (offline) ---------------- */
 

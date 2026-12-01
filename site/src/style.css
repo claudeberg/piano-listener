@@ -157,17 +157,3 @@ select {
   background: #fff;
   min-height: 44px;
 }
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-}
-.mic {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  background: #fbfbfa;
-  padding: 0.25rem 0;
-}

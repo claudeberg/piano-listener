@@ -1,5 +1,5 @@
 import type { NoteEvent } from "../../src/index.js";
-import type { FromLive, ToLive } from "./protocol.js";
+import type { FromLive, LiveMethod, ToLive } from "./protocol.js";
 import type { RollNote } from "./roll.js";
 import type { AudioCapture } from "./audio-capture.js";
 
@@ -10,8 +10,8 @@ export interface LiveCallbacks {
 }
 
 /**
- * Live transcription: audio from the shared AudioCapture (microphone, or an example clip) goes to
- * a worker running the realtime model. Notes are kept on the stream timeline; event times are
+ * Live transcription: audio from the AudioCapture (microphone, or an example clip) goes to a worker
+ * running the chosen note finder (the realtime model, or the piano learner's NMF detector). Notes are kept on the stream timeline; event times are
  * already latency-compensated by the model (they say when the key was pressed, not when it was
  * reported).
  */
@@ -55,18 +55,18 @@ export class LiveSession {
   }
 
   /** Must be called from a user gesture (iOS requires it to start audio). */
-  async startMicrophone(): Promise<void> {
-    await this.load();
+  async startMicrophone(method: LiveMethod): Promise<void> {
+    if (method === "amt") await this.load();
     this.reset();
-    await this.capture.startMicrophone((port, sampleRate) => this.connect(port, sampleRate));
+    await this.capture.startMicrophone((port, sampleRate) => this.connect(method, port, sampleRate));
     this.running = true;
   }
 
   /** Play `buffer` and transcribe it live. Resolves with the clip's start on the stream timeline. */
-  async startClip(buffer: AudioBuffer, onEnded: () => void): Promise<number> {
-    await this.load();
+  async startClip(method: LiveMethod, buffer: AudioBuffer, onEnded: () => void): Promise<number> {
+    if (method === "amt") await this.load();
     this.reset();
-    const at = await this.capture.startClip(buffer, (port, sampleRate) => this.connect(port, sampleRate), onEnded);
+    const at = await this.capture.startClip(buffer, (port, sampleRate) => this.connect(method, port, sampleRate), onEnded);
     this.running = true;
     return at;
   }
@@ -89,8 +89,8 @@ export class LiveSession {
     this.held.clear();
   }
 
-  private connect(port: MessagePort, sampleRate: number) {
-    this.post({ type: "start", sampleRate, port }, [port]);
+  private connect(method: LiveMethod, port: MessagePort, sampleRate: number) {
+    this.post({ type: "start", method, sampleRate, port }, [port]);
   }
 
   private onWorker(m: FromLive) {
