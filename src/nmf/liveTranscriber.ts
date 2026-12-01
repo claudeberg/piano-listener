@@ -76,7 +76,7 @@ export class LiveTranscriber {
    * no bass (e.g. a tablet speaker); see NoteDetector. Mixed results here, see README.md.
    */
   constructor(private readonly dict: NoteDictionary = new NoteDictionary(), opts: { bassMask?: boolean } = {}) {
-    this.listener = new Listener(dict, false, opts); // no noise-share rule: see MAX_NOISE_SHARE
+    this.listener = new Listener(dict, opts);
   }
 
   /** Seconds of audio received. */

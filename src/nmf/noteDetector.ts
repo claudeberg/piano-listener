@@ -69,28 +69,14 @@ const FLOOR_RISE = 1.0005; // per frame: ~+2 dB per 10 s, so a noisier room is l
 
 /**
  * Absolute gate: no note is reported from audio quieter than this (RMS of
- * the 93 ms analysis window, dBFS). The relative gate alone let a silent
- * room's hum and clicks through, because gain shares do not depend on level.
+ * the 93 ms analysis window, dBFS). This keeps a silent room silent (the
+ * app's level bar is empty below it): the relative gate alone let quiet room
+ * noise through, because gain shares do not depend on level.
  * Measured (tests/listen.room): false notes in a quiet room came from
  * windows at -58..-65 dBFS; the app's piano from another device's small
  * speaker across a room arrived at -31..-41 dBFS at a modest volume.
  */
 export const MIN_LEVEL_DB = -56;
-/**
- * Clicks, knocks and handling noise are broadband: the noise template takes
- * 0.20-0.35 of their frame, against 0.00-0.03 for piano strikes (same tests).
- * Onsets where it takes more than this are not notes.
- */
-export const MAX_NOISE_SHARE = 0.12;
-/*
- * Not used when transcribing (recording, all 88 keys as candidates): there a
- * clean note of any other timbre than the Salamander piano of the templates
- * leaves 0.13-0.28 to the noise template (measured: the app's piano voice,
- * G4 0.18, C5 0.28, both dropped), as much as clicks do (0.20-0.32). Neither
- * the share relative to the strongest note nor the level drop over the window
- * separated them, and losing played notes is worse than recording a click.
- */
-
 export interface NoteOnset {
   midi: number;
   /** Time of the flux onset, seconds (analysis-window centre). */
@@ -112,7 +98,7 @@ export interface FrameResult {
   loud: boolean;
 }
 
-interface OnsetWindow { frame: number; t: number; end: number; best: Map<number, number>; noise: number; levelDb: number }
+interface OnsetWindow { frame: number; t: number; end: number; best: Map<number, number>; levelDb: number }
 
 /** Frames before an onset kept as the baseline of the missing-bass check. */
 const PRE_ONSET_FRAMES = 3;
@@ -174,13 +160,8 @@ export class NoteDetector {
   /** Recent spectra with their times, for learning templates after a confirmed strike. */
   private history: { t: number; spec: Float32Array }[] = [];
 
-  /**
-   * @param rejectNoise  drop onsets whose noise share exceeds MAX_NOISE_SHARE
-   *   (wait mode; off for transcription, see MAX_NOISE_SHARE)
-   */
   constructor(
     readonly dict: NoteDictionary = new NoteDictionary(),
-    private readonly rejectNoise = true,
     /** bassMask: automatic missing-bass detection (see BASS_HZ); off by default = piano-trainer's original */
     private readonly opts: { bassMask?: boolean } = {},
   ) {}
@@ -268,14 +249,12 @@ export class NoteDetector {
         // lowDb/highDb hold frames onsetFrame - PRE_ONSET_FRAMES .. now; the first PRE_ONSET_FRAMES precede the onset
         const pre = Math.max(1, this.lowDb.length - ONSET_DELAY - 1);
         this.updateBassMask(pre, candidates);
-        this.windows.push({ frame: onsetFrame, t: this.times[i], end: onsetFrame + WINDOW_AFTER, best, noise: 0, levelDb: -Infinity });
+        this.windows.push({ frame: onsetFrame, t: this.times[i], end: onsetFrame + WINDOW_AFTER, best, levelDb: -Infinity });
       }
     }
 
-    const noiseShare = total > 0 ? this.noiseGain / total : 0;
     for (const win of this.windows) {
       for (const [m, v] of gains) win.best.set(m, Math.max(win.best.get(m) ?? 0, v));
-      win.noise = Math.max(win.noise, noiseShare);
       win.levelDb = Math.max(win.levelDb, levelDb);
     }
 
@@ -285,7 +264,7 @@ export class NoteDetector {
       // recentGains holds frames -3, -2, -1; candidate peak at -2, neighbours -3, -1 and this frame.
       const [g0, g1, g2] = this.recentGains;
       for (const [m, v] of g1) {
-        if (levelDb < MIN_LEVEL_DB || (this.rejectNoise && noiseShare > MAX_NOISE_SHARE)) break;
+        if (levelDb < MIN_LEVEL_DB) break;
         if (v < FALLBACK_GAIN || v <= (g0.get(m) ?? 0) || v < (g2.get(m) ?? 0) || v < (gains.get(m) ?? 0)) continue;
         const f = this.frame - 2;
         if (f - (this.lastReported.get(m) ?? -Infinity) < MIN_GAP_FRAMES) continue;
@@ -296,7 +275,7 @@ export class NoteDetector {
     }
     for (const win of this.windows) {
       if (this.frame < win.end) continue;
-      if (win.levelDb < MIN_LEVEL_DB || (this.rejectNoise && win.noise > MAX_NOISE_SHARE)) continue;
+      if (win.levelDb < MIN_LEVEL_DB) continue;
       for (const [m, g] of win.best) {
         if (g < MIN_GAIN) continue;
         if (win.frame - (this.lastReported.get(m) ?? -Infinity) < MIN_GAP_FRAMES) continue;
