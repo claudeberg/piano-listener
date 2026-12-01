@@ -18,8 +18,6 @@ export {
   AMT_RELEASE_DB,
   AMT_RELEASE_HOPS,
   AMT_KEY_RELEASE_DB,
-  AMT_ONSET_WEIGHT,
-  AMT_ONSET_WEIGHT_REFERENCE,
   AMT_NOISE_MARGIN,
 } from "./realtime.js";
 export type { RealtimeAssets, RealtimeOptions, NoteEvent } from "./realtime.js";

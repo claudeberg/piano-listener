@@ -26,7 +26,7 @@ Neither model has a polyphony limit: both decode each of the 88 keys independent
 3. runs one step of the 2-layer LSTM, fed with the previous key states;
 4. picks 5 states per key, with onset and re-onset probabilities ×2 before the argmax (their decision rule).
 
-Their silence gate is kept (configurable). An automatic gain is added before the log-mel spectrum (see "Hit rate"). What it measures matters when tuning it: see below. A release rule is added, because the model alone holds some notes for seconds (see the event semantics below).
+Their silence gate is kept (configurable). What it measures matters when tuning it: see below. A release rule is added, because the model alone holds some notes for seconds (see the event semantics below).
 
 ```ts
 import { RealtimeTranscriber, fetchRealtimeAssets } from "piano-listener";
@@ -68,29 +68,18 @@ Event `time` is latency-compensated: it is when the key was played on the stream
 - **Model files:** `amt-step.onnx` (53.7 MB) and `amt-mel-basis.f32` are loaded by `fetchRealtimeAssets(base)`, with optional `onProgress(loaded, total)`. `total` is undefined when the server compresses the response.
 - **Using it from another repo:** add this repo as a git submodule or subtree and import by path. The model files can be loaded from this repo's Pages site.
 
-### Hit rate: automatic gain
+### Hit rate and input level
 
-The model misses notes in quiet input, mostly the high notes of chords: quiet partials fall to the log-mel floor. At an equal signal-to-noise ratio, onset recall was 85 % at input peak 0.125 and 89 % at 0.5 (44 % at 0.03, partly because the silence gate also pauses the model at that level). An automatic gain (`autoGain`, default on; not part of online_amt) scales the spectrum before the log so the recent input peak-to-peak becomes 0.5. It uses instant attack, a 1 dB/s decay, and at most +36 dB, and it never lifts the noise floor above 0.02 peak-to-peak. It does not change the silence gate or the release rule, which still see the raw input.
+Hit rate here counts false notes against it: it is judged by F1 (found notes vs. missed *and* false ones), never by recall alone. Measured with `npm run bench:hitrate` on the held-out set (seed 2: dense 3–10-note chords, two hands, fast runs, held arpeggios, repeated notes; Salamander samples, room noise at a fixed signal-to-noise ratio). Values are onset recall / precision / F1 (±50 ms, exact pitch):
 
-Measured with `npm run bench:hitrate`, on the held-out set (seed 2: dense 3–10-note chords, two hands, fast runs, held arpeggios, repeated notes; Salamander samples, room noise at a fixed signal-to-noise ratio). Values are onset recall / precision / F1 (±50 ms, exact pitch):
+| input peak | direct | small speaker |
+|---|---|---|
+| 0.125 | 84.9 / 94.9 / 89.6 % | 85.3 / 91.2 / 88.2 % |
+| 0.5 | 89.0 / 93.3 / 91.1 % | 93.1 / 86.9 / 89.9 % |
 
-| input peak | | without gain | with gain |
-|---|---|---|---|
-| 0.0625 | direct | 78.4 / 96.3 / 86.5 % | 84.9 / 93.4 / 88.9 % |
-| 0.0625 | small speaker | 77.5 / 93.4 / 84.7 % | 85.3 / 83.4 / 84.4 % |
-| 0.125 | direct | 84.9 / 94.9 / 89.6 % | 90.1 / 92.7 / 91.4 % |
-| 0.125 | small speaker | 85.3 / 91.2 / 88.2 % | 92.4 / 83.8 / 87.9 % |
-| 0.5 | direct | 89.0 / 93.3 / 91.1 % | 90.1 / 92.7 / 91.4 % |
-| 0.5 | small speaker | 93.1 / 86.9 / 89.9 % | 92.4 / 83.8 / 87.9 % |
-
-Costs:
-- Through a small speaker, more false notes: precision drops 3–10 points, and F1 is slightly lower (−0.3 to −2.0).
-- With the gate off, room noise alone gave 1 false note in 20 s (none without gain).
-- On the Bach example, 5 extra notes (F1 0.991 → 0.983).
-
-On the chords example, F1 goes 0.786 → 0.795. At a quarter of the level it stays 0.795 instead of dropping to 0.763. Quiet input that falls below the silence gate (`gateThreshold`) is still not heard: the Bach example at a quarter of its level finds 12 of 176 notes either way. Raise the mic gain, or lower the gate.
-
-Raising the onset weight (`onsetWeight`, online_amt: 2) finds more notes, but adds more false ones: at weight 4, recall went 92.0 → 94.1 % and F1 91.0 → 88.6 %. It is left at 2.
+Louder input finds more notes but also gives more false ones; the missed notes are mostly the high notes of dense chords. Two things were tried and removed, because both added false notes:
+- an automatic gain before the log-mel spectrum: through a speaker, F1 88.2 → 87.9 % at peak 0.125 and 89.9 → 87.9 % at 0.5;
+- a higher onset weight in the state decision: F1 91.0 → 88.6 % at weight 4.
 
 Note ends, measured with `npm run bench:release`:
 - **Renders:** real-piano renders (Salamander samples; key release = an 80 ms damper) of melody, chords, notes released under held notes, soft playing and staccato.
@@ -99,14 +88,10 @@ Note ends, measured with `npm run bench:release`:
 
 | | notes found | late | early | end error, median / p90 / max |
 |---|---|---|---|---|
-| gate 0.05, no release rule | 132/138 | 26 | 1 | 0.01 / 3.44 / 6.22 s |
-| gate 0.05, release rule | 132/138 | 2 | 1 | 0.01 / 0.17 / 2.23 s |
-| gate 0.005, no release rule | 132/138 | 26 | 1 | 0.01 / 5.10 / 8.60 s |
-| gate 0.005, release rule | 132/138 | 2 | 1 | 0.01 / 0.17 / 2.23 s |
-
-The figures above include the automatic gain (below). Before it, the release rule's rows were 133/138 found, 2 late, 0 early, max 0.58 s. Two notes changed with the gain:
-- A chord note the model itself now ends after 0.04 s. This is early, with or without the release rule.
-- A soft legato note in the noisiest condition is held 2.2 s.
+| gate 0.05, no release rule | 133/138 | 25 | 0 | 0.01 / 3.50 / 6.22 s |
+| gate 0.05, release rule | 133/138 | 2 | 0 | 0.01 / 0.19 / 0.58 s |
+| gate 0.005, no release rule | 133/138 | 25 | 0 | 0.01 / 5.50 / 8.60 s |
+| gate 0.005, release rule | 133/138 | 2 | 0 | 0.01 / 0.19 / 0.58 s |
 
 On the example clips the rule leaves onset F1 unchanged (Bach 0.991, chords 0.786). The worst end error goes from 7.75 s to 1.81 s (Bach) and from 0.90 s to 0.13 s (chords). Not measured: a tablet's synthesized piano through its own speaker, where the problem was reported. Strongly beating strings or a synth with tremolo could dip all three harmonics at once and end a held note early.
 
